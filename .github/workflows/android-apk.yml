@@ -114,7 +114,12 @@ jobs:
           df -h "$GITHUB_WORKSPACE"
 
       - name: Substance database
-        run: pipeline/fetch-db.sh
+        run: |
+          apk="$RUNNER_TEMP/Piru-1.15-official.apk"
+          curl -fsSL --retry 3 https://github.com/kageroumado/piru/releases/download/android-v1.15/Piru-1.15.apk -o "$apk"
+          echo "bcc41b30abf7af42fe7b40a06adb6efc2adbab3ae3ca51094f32bb83b74a4237  $apk" | shasum -a 256 -c -
+          unzip -p "$apk" assets/piru/module/Resources/piru-substances.sqlite > "$RUNNER_TEMP/piru-substances.sqlite"
+          PIRU_DB_URL="file://$RUNNER_TEMP/piru-substances.sqlite" pipeline/fetch-db.sh
 
       # staging clones six vendored repositories, and a runner's network drops one of
       # them often enough to fail the whole build on a clone that would work a minute
