@@ -3,13 +3,6 @@ workflows:
     name: Piru Android drink menu
     instance_type: mac_mini_m2
     max_build_duration: 120
-    triggering:
-      events:
-        - push
-      branch_patterns:
-        - pattern: validation/codemagic-android-drink
-          include: true
-          source: true
     environment:
       xcode: "26.4"
     scripts:
@@ -90,11 +83,11 @@ workflows:
           export PIRU_CONFIG="release"
           for attempt in 1 2 3; do
             echo "=== build attempt $attempt ==="
-            if android/tools/build-app.sh; then exit 0; fi
+            if android/tools/build-app.sh; then break; fi
             echo "=== attempt $attempt failed ==="
+            if [ "$attempt" -eq 3 ]; then exit 1; fi
             sleep 20
           done
-          exit 1
 
           # Package the APK
           export PIRU_CONFIG="release"
@@ -122,6 +115,7 @@ workflows:
           "$BUILD_TOOLS/apksigner" verify --verbose "$RUNNER_TEMP/Piru-arm64.apk"
           unzip -l "$RUNNER_TEMP/Piru-arm64.apk" | grep -E "lib/|classes.*dex"
           cp "$RUNNER_TEMP/Piru-arm64.apk" "$CM_BUILD_DIR/artifacts/"
+          test -s "$CM_BUILD_DIR/artifacts/Piru-arm64.apk"
     artifacts:
       - artifacts/Piru-arm64.apk
       - build-logs/*.log
