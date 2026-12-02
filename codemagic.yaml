@@ -3,6 +3,13 @@ workflows:
     name: Piru Android drink menu
     instance_type: mac_mini_m2
     max_build_duration: 120
+    triggering:
+      events:
+        - push
+      branch_patterns:
+        - pattern: validation/codemagic-android-drink
+          include: true
+          source: true
     environment:
       xcode: "26.4"
     scripts:
