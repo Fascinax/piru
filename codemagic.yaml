@@ -1,0 +1,120 @@
+workflows:
+  piru-android-drink:
+    name: Piru Android drink menu
+    instance_type: mac_mini_m2
+    max_build_duration: 120
+    environment:
+      xcode: "26.4"
+    scripts:
+      - name: Build and sign the Android test APK
+        script: |
+          #!/bin/bash
+          set -eo pipefail
+          cd "$CM_BUILD_DIR"
+          xcodebuild -version
+          export RUNNER_TEMP="$(mktemp -d)"
+          export PIRU_ANDROID="$CM_BUILD_DIR/../piru-android"
+          export PIRU_ANDROID_STAGE="$CM_BUILD_DIR/../piru-android/stage"
+          export PIRU_ANDROID_BUILD="$CM_BUILD_DIR/../piru-android/build"
+          export ANDROID_HOME="$CM_BUILD_DIR/../piru-android/android-sdk"
+          export ANDROID_SDK_ROOT="$CM_BUILD_DIR/../piru-android/android-sdk"
+          export ANDROID_NDK_HOME="$CM_BUILD_DIR/../piru-android/android-ndk-r30"
+          export SWIFT_SDK_HOME="$CM_BUILD_DIR/../piru-android/swift-sdks"
+          export SWIFT_TOOLCHAIN_DIR="$CM_BUILD_DIR/../piru-android/toolchains"
+          mkdir -p "$CM_BUILD_DIR/build-logs" "$CM_BUILD_DIR/artifacts" "$RUNNER_TEMP/bin"
+          trap 'cp "$PIRU_ANDROID_BUILD"/*.log "$CM_BUILD_DIR/build-logs/" 2>/dev/null || true' EXIT
+          export PATH="$RUNNER_TEMP/bin:$PATH"
+
+          # JDK 21
+          brew install openjdk@21
+          export JAVA_HOME="$(brew --prefix openjdk@21)/libexec/openjdk.jdk/Contents/Home"
+
+          # Host tools
+          brew install librsvg trash
+          # Gradle 9.4.1, the version the Android plugin 9.2 asks for; brew's current
+          # Gradle may be past what it accepts.
+          curl -fsSL -o "$RUNNER_TEMP/gradle.zip" \
+            "https://services.gradle.org/distributions/gradle-9.4.1-bin.zip"
+          unzip -q "$RUNNER_TEMP/gradle.zip" -d "$RUNNER_TEMP"
+          export PATH="$RUNNER_TEMP/gradle-9.4.1/bin:$PATH"
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install --quiet pillow
+          export PATH="$RUNNER_TEMP/venv/bin:$PATH"
+
+          # skip CLI 1.9.13
+          curl -fsSL -o "$RUNNER_TEMP/skip-macos.zip" \
+            "https://github.com/skiptools/skip/releases/download/1.9.13/skip-macos.zip"
+          mkdir -p "$RUNNER_TEMP/skip-cli"
+          unzip -q "$RUNNER_TEMP/skip-macos.zip" -d "$RUNNER_TEMP/skip-cli"
+          SKIP_BIN=$(find "$RUNNER_TEMP/skip-cli" -type f -name skip | head -1)
+          if [ -z "$SKIP_BIN" ]; then
+            echo "no skip binary in the archive:"; find "$RUNNER_TEMP/skip-cli" -maxdepth 3; exit 1
+          fi
+          install -m 755 "$SKIP_BIN" "$RUNNER_TEMP/bin/skip"
+          skip version
+
+          # Android toolchain
+          $CM_BUILD_DIR/android/tools/setup.sh
+
+          # The Swift Android SDK where swift build looks for it
+          BUNDLE="$PIRU_ANDROID/swift-sdks/swift-6.4.0-RELEASE_android.artifactbundle"
+          test -d "$BUNDLE"
+          mkdir -p "$HOME/Library/org.swift.swiftpm/swift-sdks"
+          ln -sfn "$BUNDLE" \
+            "$HOME/Library/org.swift.swiftpm/swift-sdks/swift-6.4.0-RELEASE_android.artifactbundle"
+          mkdir -p "$PIRU_ANDROID/toolchains/swift-6.4.0-RELEASE.xctoolchain/swift-sdks"
+          ln -sfn "$BUNDLE" \
+            "$PIRU_ANDROID/toolchains/swift-6.4.0-RELEASE.xctoolchain/swift-sdks/swift-6.4.0-RELEASE_android.artifactbundle"
+
+          # Free disk
+          rm -rf "$PIRU_ANDROID/downloads/swift.pkg" \
+                 "$PIRU_ANDROID/downloads/android.artifactbundle.tar.gz" \
+                 "$PIRU_ANDROID/downloads/ndk.zip"
+          df -h "$CM_BUILD_DIR"
+
+          # Substance database
+          apk="$RUNNER_TEMP/Piru-1.15-official.apk"
+          curl -fsSL --retry 3 https://github.com/kageroumado/piru/releases/download/android-v1.15/Piru-1.15.apk -o "$apk"
+          echo "bcc41b30abf7af42fe7b40a06adb6efc2adbab3ae3ca51094f32bb83b74a4237  $apk" | shasum -a 256 -c -
+          unzip -p "$apk" assets/piru/module/Resources/piru-substances.sqlite > "$RUNNER_TEMP/piru-substances.sqlite"
+          PIRU_DB_URL="file://$RUNNER_TEMP/piru-substances.sqlite" pipeline/fetch-db.sh
+
+          # Build the Android bridge
+          export PIRU_CONFIG="release"
+          for attempt in 1 2 3; do
+            echo "=== build attempt $attempt ==="
+            if android/tools/build-app.sh; then exit 0; fi
+            echo "=== attempt $attempt failed ==="
+            sleep 20
+          done
+          exit 1
+
+          # Package the APK
+          export PIRU_CONFIG="release"
+          export PIRU_UNSIGNED="1"
+          sed -i '' -e 's/^org.gradle.jvmargs=.*/org.gradle.jvmargs=-Xmx11g/' \
+                     -e 's/^kotlin.daemon.jvmargs=.*/kotlin.daemon.jvmargs=-Xmx11g/' \
+            "$PIRU_ANDROID_STAGE/Android/gradle.properties" || true
+          printf '\nkotlin.compiler.execution.strategy=in-process\n' \
+            >> "$PIRU_ANDROID_STAGE/Android/gradle.properties"
+          android/tools/package-apk.sh
+
+          # Sign with a throwaway key
+          set -euo pipefail
+          BUILD_TOOLS=$(ls -d "$PIRU_ANDROID/android-sdk/build-tools"/* | sort -V | tail -1)
+          APK="$PIRU_ANDROID_STAGE/.build/Android/app/outputs/apk/release/app-release-unsigned.apk"
+          test -f "$APK"
+          keytool -genkeypair -keystore "$RUNNER_TEMP/ci.p12" -storetype PKCS12 \
+            -storepass piru-ci-2026 -keypass piru-ci-2026 -alias piru -keyalg RSA -keysize 4096 \
+            -validity 10000 -dname "CN=Piru CI"
+          "$BUILD_TOOLS/zipalign" -P 16 -f 4 "$APK" "$RUNNER_TEMP/aligned.apk"
+          "$BUILD_TOOLS/apksigner" sign --ks "$RUNNER_TEMP/ci.p12" --ks-type PKCS12 \
+            --ks-key-alias piru --ks-pass pass:piru-ci-2026 --key-pass pass:piru-ci-2026 \
+            --v1-signing-enabled false --v2-signing-enabled true --v3-signing-enabled true \
+            --out "$RUNNER_TEMP/Piru-arm64.apk" "$RUNNER_TEMP/aligned.apk"
+          "$BUILD_TOOLS/apksigner" verify --verbose "$RUNNER_TEMP/Piru-arm64.apk"
+          unzip -l "$RUNNER_TEMP/Piru-arm64.apk" | grep -E "lib/|classes.*dex"
+          cp "$RUNNER_TEMP/Piru-arm64.apk" "$CM_BUILD_DIR/artifacts/"
+    artifacts:
+      - artifacts/Piru-arm64.apk
+      - build-logs/*.log
