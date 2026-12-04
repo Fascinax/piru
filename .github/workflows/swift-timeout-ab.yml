@@ -7,10 +7,9 @@ jobs:
     name: Swift parallel testing ${{ matrix.parallel }}
     strategy:
       fail-fast: false
-      max-parallel: 1
       matrix:
         parallel: ['YES', 'NO']
-    runs-on: macos-26
+    runs-on: macos-26-intel
     # Every limit here turns a hang into a failure. A run that wedges (the test
     # host never pairs with testmanagerd) prints nothing and would otherwise sit
     # until GitHub's 6-hour default.
@@ -60,7 +59,7 @@ jobs:
             -maximum-test-execution-time-allowance 120 \
             -resultBundlePath "$RUNNER_TEMP/PiruTests.xcresult" \
             test-without-building 2>&1 | tee "$RUNNER_TEMP/test.log" \
-            | awk '/Suite .* started|Ã¢Å“Ëœ|recorded an issue|error:|Test run with|Testing started/ { print; fflush() }'
+            | awk '/Suite .* started|ÃƒÂ¢Ã…â€œÃ‹Å“|recorded an issue|error:|Test run with|Testing started/ { print; fflush() }'
       - name: The end of the test log
         if: failure() || cancelled()
         run: tail -80 "$RUNNER_TEMP/test.log" 2>/dev/null || echo "no test log"
