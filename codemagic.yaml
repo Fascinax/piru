@@ -26,5 +26,19 @@ workflows:
           sleep 12
           sleep 7
           xcrun simctl io "$device" screenshot "$CM_BUILD_DIR/artifacts/piru-ios-drink.png"
+          brew tap cameroncooke/axe
+          brew trust cameroncooke/axe || true
+          brew install cameroncooke/axe/axe
+          axe describe-ui --udid "$device" > artifacts/ios-before.json
+          axe tap -x 90 -y 271 --udid "$device"
+          sleep 2
+          xcrun simctl io "$device" screenshot "$CM_BUILD_DIR/artifacts/piru-ios-menu.png"
+          axe describe-ui --udid "$device" > artifacts/ios-menu.json
+          label=$(python3 -c 'import json,sys; q=[json.load(sys.stdin)]; exec("while q:\n v=q.pop(0)\n if isinstance(v,list): q.extend(v)\n if isinstance(v,dict):\n  a=v.get(\"AXLabel\") or v.get(\"label\") or \"\"\n  if isinstance(a,str) and \"Beer\" in a: print(a); break\n  q.extend(v.values())")' < artifacts/ios-menu.json)
+          test -n "$label"
+          axe tap --label "$label" --udid "$device"
+          sleep 2
+          axe describe-ui --udid "$device" > artifacts/ios-after.json
+          xcrun simctl io "$device" screenshot "$CM_BUILD_DIR/artifacts/piru-ios-beer.png"
     artifacts:
       - artifacts/*
