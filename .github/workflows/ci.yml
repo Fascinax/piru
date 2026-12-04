@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [validation/french-clock]
   pull_request:
 
 concurrency:
@@ -287,6 +287,37 @@ jobs:
             || { grep -E "(error|fatal error): " "$RUNNER_TEMP/build.log" | sort -u | head -60; exit 1; }
       # A test over its allowance fails on its own and the run continues; the
       # step limit catches a run in which nothing starts at all.
+      - name: Render French journal and settings
+        continue-on-error: true
+        timeout-minutes: 8
+        run: |
+          set -euo pipefail
+          device=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; print(next(d["udid"] for _, ds in reversed(list(json.load(sys.stdin)["devices"].items())) for d in ds if d["name"] == "iPhone 17 Pro"))')
+          xcrun simctl boot "$device" || true
+          xcrun simctl bootstatus "$device" -b
+          app=$(find "$RUNNER_TEMP/DerivedData/Build/Products" -maxdepth 3 -type d -name Piru.app | head -1)
+          bundle=$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$app/Info.plist")
+          xcrun simctl status_bar "$device" override --time "18:30" --dataNetwork wifi --wifiMode active --wifiBars 3 --batteryState unplugged --batteryLevel 100
+          xcrun simctl install "$device" "$app"
+          mkdir -p "$RUNNER_TEMP/piru-renders"
+          for mode in automatic twelveHour twentyFourHour; do
+            xcrun simctl terminate "$device" "$bundle" || true
+            xcrun simctl launch "$device" "$bundle" -AppleLanguages '(fr)' -AppleLocale en_US -hasCompletedOnboarding YES -journalClockFormat "$mode" -piruRoute 'piru://settings' -piruRenderCalendar
+            sleep 7
+            xcrun simctl io "$device" screenshot "$RUNNER_TEMP/piru-renders/journal-${mode}.png"
+          done
+          xcrun simctl terminate "$device" "$bundle"
+          xcrun simctl launch "$device" "$bundle" -AppleLanguages '(fr)' -AppleLocale en_US -hasCompletedOnboarding YES -piruRoute 'piru://settings' -piruRenderClockSettings
+          sleep 7
+          xcrun simctl io "$device" screenshot "$RUNNER_TEMP/piru-renders/format-heure.png"
+          xcrun simctl terminate "$device" "$bundle" || true
+      - name: Upload simulator renders
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: piru-french-clock-renders
+          path: ${{ runner.temp }}/piru-renders/*.png
+          if-no-files-found: warn
       - name: Test the app
         timeout-minutes: 25
         run: |

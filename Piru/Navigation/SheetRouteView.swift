@@ -28,7 +28,23 @@ struct SheetRouteView: View {
 
         case .settings:
             // SettingsView owns its own xmark toolbar item.
-            NavigationStack { SettingsView() }
+            NavigationStack {
+                #if DEBUG
+                    if ProcessInfo.processInfo.arguments.contains("-piruRenderClockSettings") {
+                        JournalSettingsView()
+                    } else if ProcessInfo.processInfo.arguments.contains("-piruRenderCalendar") {
+                        ScrollView {
+                            JournalCalendarView(entries: [], onSelectDate: { _ in })
+                            Text((Calendar.current.date(bySettingHour: 18, minute: 30, second: 0, of: .now) ?? .now).formatted(JournalClockFormat.timeStyle))
+                        }
+                        .navigationTitle("Journal")
+                    } else {
+                        SettingsView()
+                    }
+                #else
+                    SettingsView()
+                #endif
+            }
 
         case .profiles:
             NavigationStack {
