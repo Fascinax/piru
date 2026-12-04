@@ -22,9 +22,8 @@ workflows:
           app="$CM_BUILD_DIR/DerivedData/Build/Products/Debug-iphonesimulator/Piru.app"
           bundle=$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$app/Info.plist")
           xcrun simctl install "$device" "$app"
-          xcrun simctl launch "$device" "$bundle" -hasCompletedOnboarding YES
+          xcrun simctl launch "$device" "$bundle" -hasCompletedOnboarding YES -piruRoute "piru://quicklog?substance=Alcohol"
           sleep 12
-          xcrun simctl openurl "$device" 'piru://quicklog?substance=Alcohol'
           sleep 7
           xcrun simctl io "$device" screenshot "$CM_BUILD_DIR/artifacts/piru-ios-drink.png"
     artifacts:
