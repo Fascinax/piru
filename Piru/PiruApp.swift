@@ -121,6 +121,10 @@ struct PiruApp: App {
 
         // Reads what this person owns and starts listening for purchases that
         // land outside a purchase call (Ask to Buy, refunds, another device).
+        #if DEBUG
+            if ProcessInfo.processInfo.arguments.contains("-piruRenderClockSettings")
+                || ProcessInfo.processInfo.arguments.contains("-piruRenderCalendar") { return }
+        #endif
         SkinShop.shared.start()
     }
 

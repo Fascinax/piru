@@ -79,6 +79,10 @@ struct LaunchSheetModifier: ViewModifier {
                 }
             }
             .task {
+                #if DEBUG
+                    if ProcessInfo.processInfo.arguments.contains("-piruRenderClockSettings")
+                        || ProcessInfo.processInfo.arguments.contains("-piruRenderCalendar") { return }
+                #endif
                 InstallRecord.recordIfNeeded(hasCompletedOnboarding: hasCompletedOnboarding)
                 guard hasCompletedOnboarding else { return }
                 try? await Task.sleep(for: Self.settleDelay)

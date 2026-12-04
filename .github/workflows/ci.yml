@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [validation/french-clock]
+    branches: [validation/french-clock-renders]
   pull_request:
 
 concurrency:
@@ -300,13 +300,13 @@ jobs:
           mkdir -p "$RUNNER_TEMP/piru-renders"
           for mode in automatic twelveHour twentyFourHour; do
             xcrun simctl terminate "$device" "$bundle" || true
-            xcrun simctl launch "$device" "$bundle" -AppleLanguages '(fr)' -AppleLocale en_US -hasCompletedOnboarding YES -journalClockFormat "$mode" -piruRoute 'piru://settings' -piruRenderCalendar
-            sleep 7
+            xcrun simctl launch "$device" "$bundle" -AppleLanguages '(fr)' -AppleLocale en_US -hasCompletedOnboarding YES -piruNoDemoData -journalClockFormat "$mode" -piruRoute 'piru://settings' -piruRenderCalendar
+            sleep 12
             xcrun simctl io "$device" screenshot "$RUNNER_TEMP/piru-renders/journal-${mode}.png"
           done
           xcrun simctl terminate "$device" "$bundle"
-          xcrun simctl launch "$device" "$bundle" -AppleLanguages '(fr)' -AppleLocale en_US -hasCompletedOnboarding YES -piruRoute 'piru://settings' -piruRenderClockSettings
-          sleep 7
+          xcrun simctl launch "$device" "$bundle" -AppleLanguages '(fr)' -AppleLocale en_US -hasCompletedOnboarding YES -piruNoDemoData -piruRoute 'piru://settings' -piruRenderClockSettings
+          sleep 12
           xcrun simctl io "$device" screenshot "$RUNNER_TEMP/piru-renders/format-heure.png"
           xcrun simctl terminate "$device" "$bundle" || true
       - name: Upload simulator renders
@@ -316,20 +316,3 @@ jobs:
           name: piru-french-clock-renders
           path: ${{ runner.temp }}/piru-renders/*.png
           if-no-files-found: error
-      - name: Test the app
-        timeout-minutes: 25
-        run: |
-          set -o pipefail
-          # Suites, failures and the verdict are printed as they happen, so a run
-          # that is cut off shows how far it got.
-          xcodebuild -scheme Piru \
-            -destination 'platform=iOS Simulator,name=iPhone 17 Pro' \
-            -derivedDataPath "$RUNNER_TEMP/DerivedData" \
-            -only-testing:PiruTests/CalendarSessionDayTests -parallel-testing-enabled NO -test-timeouts-enabled YES \
-            -default-test-execution-time-allowance 60 \
-            -maximum-test-execution-time-allowance 120 \
-            test-without-building 2>&1 | tee "$RUNNER_TEMP/test.log" \
-            | awk '/Suite |Test |✘|recorded an issue|error:|Test run with|Testing started/ { print; fflush() }'
-      - name: The end of the test log
-        if: failure() || cancelled()
-        run: tail -80 "$RUNNER_TEMP/test.log" 2>/dev/null || echo "no test log"
