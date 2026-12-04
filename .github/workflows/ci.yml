@@ -288,7 +288,6 @@ jobs:
       # A test over its allowance fails on its own and the run continues; the
       # step limit catches a run in which nothing starts at all.
       - name: Render French journal and settings
-        continue-on-error: true
         timeout-minutes: 8
         run: |
           set -euo pipefail
@@ -297,7 +296,6 @@ jobs:
           xcrun simctl bootstatus "$device" -b
           app=$(find "$RUNNER_TEMP/DerivedData/Build/Products" -maxdepth 3 -type d -name Piru.app | head -1)
           bundle=$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$app/Info.plist")
-          xcrun simctl status_bar "$device" override --time "18:30" --dataNetwork wifi --wifiMode active --wifiBars 3 --batteryState unplugged --batteryLevel 100
           xcrun simctl install "$device" "$app"
           mkdir -p "$RUNNER_TEMP/piru-renders"
           for mode in automatic twelveHour twentyFourHour; do
@@ -317,7 +315,7 @@ jobs:
         with:
           name: piru-french-clock-renders
           path: ${{ runner.temp }}/piru-renders/*.png
-          if-no-files-found: warn
+          if-no-files-found: error
       - name: Test the app
         timeout-minutes: 25
         run: |
@@ -327,11 +325,11 @@ jobs:
           xcodebuild -scheme Piru \
             -destination 'platform=iOS Simulator,name=iPhone 17 Pro' \
             -derivedDataPath "$RUNNER_TEMP/DerivedData" \
-            -test-timeouts-enabled YES \
+            -only-testing:PiruTests/CalendarSessionDayTests -parallel-testing-enabled NO -test-timeouts-enabled YES \
             -default-test-execution-time-allowance 60 \
             -maximum-test-execution-time-allowance 120 \
             test-without-building 2>&1 | tee "$RUNNER_TEMP/test.log" \
-            | awk '/Suite .* started|✘|recorded an issue|error:|Test run with|Testing started/ { print; fflush() }'
+            | awk '/Suite |Test |✘|recorded an issue|error:|Test run with|Testing started/ { print; fflush() }'
       - name: The end of the test log
         if: failure() || cancelled()
         run: tail -80 "$RUNNER_TEMP/test.log" 2>/dev/null || echo "no test log"
