@@ -26,6 +26,6 @@ workflows:
           sleep 12
           xcrun simctl openurl "$device" 'piru://quicklog?substance=Alcohol'
           sleep 7
-          xcrun simctl io "$device" screenshot artifacts/piru-ios-drink.png
+          xcrun simctl io "$device" screenshot "$CM_BUILD_DIR/artifacts/piru-ios-drink.png"
     artifacts:
       - artifacts/*
