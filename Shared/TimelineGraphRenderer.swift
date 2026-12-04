@@ -2148,7 +2148,7 @@ nonisolated enum AppDateText {
     private static let formatters = Mutex<[String: DateFormatter]>([:])
 
     static func string(from date: Date, template: String) -> String {
-        let locale = AppLanguageRuntime.locale
+        let locale = JournalClockFormat.current.locale
         let key = "\(locale.identifier) \(template)"
         return formatters.withLock { formatters in
             let formatter = formatters[key] ?? {
