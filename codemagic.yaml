@@ -27,8 +27,19 @@ definitions:
         script: |
           set -euo pipefail
           if ! xcrun --sdk iphonesimulator metal --version; then
-            xcodebuild -downloadComponent MetalToolchain
-            xcrun --sdk iphonesimulator metal --version
+            sudo xcode-select -s /Applications/Xcode-26.6.app
+            metal_export=$(mktemp -d)
+            xcodebuild -downloadComponent MetalToolchain -exportPath "$metal_export"
+            metal_packages=("$metal_export"/MetalToolchain-*.exportedBundle "$metal_export"/*.dmg)
+            for package in "${metal_packages[@]}"; do
+              if [[ -e "$package" ]]; then
+                xcodebuild -importComponent MetalToolchain -importPath "$package"
+                break
+              fi
+            done
+            xcodebuild -showComponent MetalToolchain
+            xcrun --kill-cache
+            xcrun --no-cache --sdk iphonesimulator metal --version
           fi
       - name: Prepare the simulator
         script: |
