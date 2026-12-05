@@ -27,7 +27,7 @@ import Foundation
 ///   single-char substitution and nearly all adjacent transpositions, so a
 ///   truncated or mistyped PSID fails fast instead of silently resolving to a
 ///   *different* valid substance.
-enum PSID {
+nonisolated enum PSID {
     static let scheme = "P1"
     static let unspecifiedFacet = "0"
 
@@ -131,7 +131,7 @@ enum PSID {
     }
 }
 
-private extension Character {
+private nonisolated extension Character {
     /// ASCII A–Z, matching the pipeline's `isalpha() and isupper()` gate for the
     /// FAMILY alphabet without pulling in lowercase or Unicode letters.
     var isUppercaseASCIILetter: Bool {

@@ -4,7 +4,7 @@ import Testing
 @testable import Piru
 
 @Suite("BackupCrypto — passphrase round-trip")
-struct BackupCryptoPassphraseTests {
+nonisolated struct BackupCryptoPassphraseTests {
     let plaintext = Data("the quick brown fox logs a dose".utf8)
 
     @Test
@@ -59,7 +59,7 @@ struct BackupCryptoPassphraseTests {
 }
 
 @Suite("BackupCrypto — integrity & tamper")
-struct BackupCryptoIntegrityTests {
+nonisolated struct BackupCryptoIntegrityTests {
     let plaintext = Data("sensitive journal data".utf8)
     let passphrase = "a-reasonably-long-passphrase"
 
@@ -155,7 +155,7 @@ struct BackupCryptoIntegrityTests {
 }
 
 @Suite("BackupCrypto — envelope metadata")
-struct BackupCryptoEnvelopeTests {
+nonisolated struct BackupCryptoEnvelopeTests {
     let plaintext = Data("payload".utf8)
 
     @Test

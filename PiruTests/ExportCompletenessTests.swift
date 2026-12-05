@@ -348,7 +348,13 @@ struct ExportCoverageTests {
     }
 
     @Test
-    func `every UserDefaults key in the source is exported or excluded with a reason`() throws {
+    func `every UserDefaults key in the source is exported or excluded with a reason`() async throws {
+        let exported = Set(ExportedSettings.all.map(\.key))
+        try await Self.checkSettingKeys(exported: exported, excluded: Set(excludedSettingKeys.keys))
+    }
+
+    @concurrent
+    private nonisolated static func checkSettingKeys(exported: Set<String>, excluded: Set<String>) async throws {
         let sources = try Self.appSources()
         let patterns = try [
             #"@AppStorage\(\s*"([^"\\]+)""#,
@@ -365,9 +371,8 @@ struct ExportCoverageTests {
                 }
             }
         }
-        let exported = Set(ExportedSettings.all.map(\.key))
-        #expect(exported.isDisjoint(with: excludedSettingKeys.keys))
-        for key in found.subtracting(exported).subtracting(excludedSettingKeys.keys).sorted() {
+        #expect(exported.isDisjoint(with: excluded))
+        for key in found.subtracting(exported).subtracting(excluded).sorted() {
             Issue.record("UserDefaults key \"\(key)\" is neither in ExportedSettings nor excluded with a reason")
         }
 
@@ -381,7 +386,7 @@ struct ExportCoverageTests {
         }
     }
 
-    private static func appSources(file: StaticString = #filePath) throws -> [URL: String] {
+    private nonisolated static func appSources(file: StaticString = #filePath) throws -> [URL: String] {
         let root = URL(fileURLWithPath: "\(file)").deletingLastPathComponent().deletingLastPathComponent()
         var result: [URL: String] = [:]
         for dir in ["Piru", "Shared", "PiruWidget", "PiruLiveActivityExtension"] {
