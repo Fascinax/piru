@@ -60,8 +60,11 @@ nonisolated struct BackupCryptoPassphraseTests {
 
 @Suite("BackupCrypto — integrity & tamper")
 nonisolated struct BackupCryptoIntegrityTests {
-    let plaintext = Data("sensitive journal data".utf8)
-    let passphrase = "a-reasonably-long-passphrase"
+    private static let passphrase = "a-reasonably-long-passphrase"
+    // Each test decodes its own copy before tampering with the envelope.
+    private static let envelopeData = Result {
+        try BackupCrypto.encryptWithPassphrase(Data("sensitive journal data".utf8), passphrase: passphrase)
+    }
 
     /// Re-encode an envelope with the same coding strategy BackupCrypto uses, so
     /// a tampered re-encode is rejected by GCM (not by a date-format mismatch).
@@ -74,8 +77,7 @@ nonisolated struct BackupCryptoIntegrityTests {
 
     @Test
     func `Flipping a byte of the sealed ciphertext fails authentication`() throws {
-        let envelopeData = try BackupCrypto.encryptWithPassphrase(plaintext, passphrase: passphrase)
-        var env = try BackupCrypto.inspect(envelopeData)
+        var env = try BackupCrypto.inspect(Self.envelopeData.get())
         var sealed = env.sealed
         // Flip a bit in the middle of the ciphertext (past the 12-byte nonce).
         let idx = sealed.startIndex + sealed.count / 2
@@ -83,7 +85,7 @@ nonisolated struct BackupCryptoIntegrityTests {
         env.sealed = sealed
         let tampered = try reencode(env)
         #expect(throws: BackupCrypto.BackupError.decryptionFailed) {
-            _ = try BackupCrypto.decrypt(tampered, passphrase: passphrase)
+            _ = try BackupCrypto.decrypt(tampered, passphrase: Self.passphrase)
         }
     }
 
@@ -97,8 +99,7 @@ nonisolated struct BackupCryptoIntegrityTests {
 
     @Test
     func `A future format version is rejected as unsupported`() throws {
-        let envelopeData = try BackupCrypto.encryptWithPassphrase(plaintext, passphrase: passphrase)
-        var env = try BackupCrypto.inspect(envelopeData)
+        var env = try BackupCrypto.inspect(Self.envelopeData.get())
         env.format = 999
         let bumped = try reencode(env)
         #expect(throws: BackupCrypto.BackupError.unsupportedFormat(999)) {
@@ -108,20 +109,18 @@ nonisolated struct BackupCryptoIntegrityTests {
 
     @Test
     func `An absurd PBKDF2 work factor is rejected before it can run`() throws {
-        let envelopeData = try BackupCrypto.encryptWithPassphrase(plaintext, passphrase: passphrase)
-        var env = try BackupCrypto.inspect(envelopeData)
+        var env = try BackupCrypto.inspect(Self.envelopeData.get())
         env.kdf?.rounds = 100_000_000 // above the read ceiling
         let hostile = try reencode(env)
         // Rejected at the gate — never reaches CCKeyDerivationPBKDF.
         #expect(throws: BackupCrypto.BackupError.malformed) {
-            _ = try BackupCrypto.decrypt(hostile, passphrase: passphrase)
+            _ = try BackupCrypto.decrypt(hostile, passphrase: Self.passphrase)
         }
     }
 
     @Test
     func `A rounds value beyond UInt32 is rejected, not trapped`() throws {
-        let envelopeData = try BackupCrypto.encryptWithPassphrase(plaintext, passphrase: passphrase)
-        var env = try BackupCrypto.inspect(envelopeData)
+        var env = try BackupCrypto.inspect(Self.envelopeData.get())
         env.kdf?.rounds = 5_000_000_000 // would trap `UInt32(rounds)` if it got that far
         let hostile = try reencode(env)
         #expect(throws: BackupCrypto.BackupError.malformed) {
@@ -131,8 +130,7 @@ nonisolated struct BackupCryptoIntegrityTests {
 
     @Test
     func `A wrong-length salt is rejected as malformed`() throws {
-        let envelopeData = try BackupCrypto.encryptWithPassphrase(plaintext, passphrase: passphrase)
-        var env = try BackupCrypto.inspect(envelopeData)
+        var env = try BackupCrypto.inspect(Self.envelopeData.get())
         env.kdf?.salt = Data(repeating: 0, count: 8) // not the 16-byte salt we require
         let hostile = try reencode(env)
         #expect(throws: BackupCrypto.BackupError.malformed) {
@@ -144,12 +142,11 @@ nonisolated struct BackupCryptoIntegrityTests {
     func `Swapping in a different salt fails to decrypt`() throws {
         // The salt is bound into the header AAD and feeds key derivation, so
         // replacing it with another valid-length salt can't open the backup.
-        let envelopeData = try BackupCrypto.encryptWithPassphrase(plaintext, passphrase: passphrase)
-        var env = try BackupCrypto.inspect(envelopeData)
+        var env = try BackupCrypto.inspect(Self.envelopeData.get())
         env.kdf?.salt = Data(repeating: 0xAB, count: 16)
         let tampered = try reencode(env)
         #expect(throws: BackupCrypto.BackupError.decryptionFailed) {
-            _ = try BackupCrypto.decrypt(tampered, passphrase: passphrase)
+            _ = try BackupCrypto.decrypt(tampered, passphrase: Self.passphrase)
         }
     }
 }

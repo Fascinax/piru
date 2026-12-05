@@ -33,13 +33,14 @@ nonisolated enum PSID {
 
     /// ISO 7064 radix-36 alphabet: a character's value is its index (0-9, then A-Z).
     private static let alphabet = Array("0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ")
+    private static let radixValues = Dictionary(uniqueKeysWithValues: zip(alphabet, alphabet.indices))
     private static let m = 36 // radix
     private static let n = 37 // modulus (m + 1)
     private static let familyLength = 14
 
     /// Value of a radix-36 alphabet character, or `nil` when out of alphabet.
     private static func value(of ch: Character) -> Int? {
-        alphabet.firstIndex(of: ch)
+        radixValues[ch]
     }
 
     /// ISO 7064 MOD 37,36 hybrid check character over `body` (all chars in the
