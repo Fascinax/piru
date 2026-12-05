@@ -27,17 +27,7 @@ definitions:
         script: |
           set -euo pipefail
           if ! xcrun --sdk iphonesimulator metal --version; then
-            sudo xcode-select -s /Applications/Xcode-26.6.app
-            metal_export=$(mktemp -d)
-            xcodebuild -downloadComponent MetalToolchain -exportPath "$metal_export"
-            metal_packages=("$metal_export"/MetalToolchain-*.exportedBundle "$metal_export"/*.dmg)
-            for package in "${metal_packages[@]}"; do
-              if [[ -e "$package" ]]; then
-                xcodebuild -importComponent MetalToolchain -importPath "$package"
-                break
-              fi
-            done
-            xcodebuild -showComponent MetalToolchain
+            xcodebuild -downloadComponent MetalToolchain
             xcrun --kill-cache
             xcrun --no-cache --sdk iphonesimulator metal --version
           fi
@@ -46,7 +36,7 @@ definitions:
           set -euo pipefail
           if [[ "$PREBOOT_SIMULATOR" == "yes" ]]; then
             device=$(xcrun simctl list devices available -j | jq -r '
-              .devices["com.apple.CoreSimulator.SimRuntime.iOS-26-5"][]?
+              .devices["com.apple.CoreSimulator.SimRuntime.iOS-26-4"][]?
               | select(.name == "iPhone 17 Pro") | .udid' | head -1)
             if [[ -z "$device" ]] || ! xcrun simctl boot "$device"; then
               echo 'Simulator preboot unavailable. Xcode will handle startup.'
@@ -59,7 +49,7 @@ definitions:
           set -euo pipefail
           /usr/bin/time -p gtimeout --signal=INT --kill-after=30s 30m \
             xcodebuild -scheme Piru \
-            -destination 'platform=iOS Simulator,name=iPhone 17 Pro,OS=26.5' \
+            -destination 'platform=iOS Simulator,name=iPhone 17 Pro,OS=26.4' \
             -derivedDataPath "$CM_BUILD_DIR/DerivedData" \
             build-for-testing 2>&1 | tee benchmark-results/build.log | tail -25 \
             || { grep -E '(error|fatal error): ' benchmark-results/build.log | sort -u | head -60; exit 1; }
@@ -69,7 +59,7 @@ definitions:
           status=0
           /usr/bin/time -p gtimeout --signal=INT --kill-after=30s 25m \
             xcodebuild -scheme Piru \
-            -destination 'platform=iOS Simulator,name=iPhone 17 Pro,OS=26.5' \
+            -destination 'platform=iOS Simulator,name=iPhone 17 Pro,OS=26.4' \
             -derivedDataPath "$CM_BUILD_DIR/DerivedData" \
             -parallel-testing-enabled NO \
             -test-timeouts-enabled YES \
@@ -96,7 +86,7 @@ workflows:
     <<: *ios_benchmark
     name: iOS benchmark baseline
     environment:
-      xcode: "26.6"
+      xcode: "26.4"
       vars:
         BENCHMARK_REVISION: "0ebd72b4bc16a232cbdf01c4ad4ee138c96f3879"
         PREBOOT_SIMULATOR: "no"
@@ -104,7 +94,7 @@ workflows:
     <<: *ios_benchmark
     name: iOS benchmark optimized
     environment:
-      xcode: "26.6"
+      xcode: "26.4"
       vars:
         BENCHMARK_REVISION: "4fcf23ca3aac11343498b23bd12a908cf3a6f541"
         PREBOOT_SIMULATOR: "yes"
