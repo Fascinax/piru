@@ -23,6 +23,13 @@ definitions:
           fi
       - name: Fetch and verify the bundled substance database
         script: pipeline/fetch-db.sh
+      - name: Prepare the Metal compiler
+        script: |
+          set -euo pipefail
+          if ! xcrun --sdk iphonesimulator metal --version; then
+            xcodebuild -downloadComponent MetalToolchain
+            xcrun --sdk iphonesimulator metal --version
+          fi
       - name: Prepare the simulator
         script: |
           set -euo pipefail
