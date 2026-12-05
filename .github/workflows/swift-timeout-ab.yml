@@ -1,25 +1,41 @@
-name: Validate full iOS Swift performance changes
-on: [push, workflow_dispatch]
+name: Benchmark complete iOS Swift CI
+on: workflow_dispatch
 permissions:
   contents: read
 jobs:
   swift-build:
-    name: Swift (build + test)
-    runs-on: macos-latest
+    name: Swift CI / ${{ matrix.variant }}
+    runs-on: macos-26
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - variant: baseline
+            ref: 0ebd72b4bc16a232cbdf01c4ad4ee138c96f3879
+          - variant: optimized
+            ref: ${{ github.sha }}
     # Every limit here turns a hang into a failure. A run that wedges (the test
     # host never pairs with testmanagerd) prints nothing and would otherwise sit
     # until GitHub's 6-hour default.
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v5
+        with:
+          ref: ${{ matrix.ref }}
+      - name: Record benchmark revision
+        run: git rev-parse HEAD
       # The substance DB is not tracked in git (see .gitignore). Fetch it before
       # anything reads it: without this, test_sqlite.py's end-to-end suite skips
       # itself on a missing file and the run goes green having checked nothing.
       - name: Fetch the bundled substance DB
         run: pipeline/fetch-db.sh
-      - name: Select latest Xcode
-        run: sudo xcode-select -s "$(ls -d /Applications/Xcode*.app | sort -V | tail -1)"
+      - name: Select Xcode 26.6
+        run: |
+          sudo xcode-select -s /Applications/Xcode_26.6.app
+          xcodebuild -version
+          xcrun simctl list runtimes
       - name: Start the iOS simulator before building
+        if: matrix.variant == 'optimized'
         run: |
           sdk=$(xcrun --sdk iphonesimulator --show-sdk-version)
           runtime="com.apple.CoreSimulator.SimRuntime.iOS-${sdk//./-}"
@@ -71,7 +87,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: swift-test-diagnostics
+          name: swift-test-diagnostics-${{ matrix.variant }}
           path: |
             ${{ runner.temp }}/test.log
             ${{ runner.temp }}/PiruTests.xcresult
