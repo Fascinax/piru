@@ -1,5 +1,8 @@
 name: Benchmark complete iOS Swift CI
-on: workflow_dispatch
+on:
+  push:
+    branches: [ci/swift-ios-performance-20261205]
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:
