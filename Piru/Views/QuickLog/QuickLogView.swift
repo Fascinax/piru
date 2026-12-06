@@ -273,11 +273,6 @@ struct QuickLogView: View {
                     // from assistive tech so VoiceOver/Voice Control focus the
                     // editor's controls instead of interleaving the dimmed list.
                     .accessibilityHidden(!tray.expandedItemIDs.isEmpty)
-                    #if os(Android)
-                        .opacity(searchActive || !tray.expandedItemIDs.isEmpty ? 0 : 1)
-                        .allowsHitTesting(!searchActive && tray.expandedItemIDs.isEmpty)
-                        .accessibilityHidden(searchActive)
-                    #endif
             }
             // Staging haptics live in a leaf, not this body: reading the tick
             // counters here would re-run the whole `QuickLogView.body` on
