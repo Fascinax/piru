@@ -48,6 +48,7 @@ jobs:
           # The substance database is fetched by pipeline/fetch-db.sh, which asks git
           # for the root of the tree, so the history has to be there.
           fetch-depth: 1
+          persist-credentials: false
 
       - name: JDK 21
         run: |
@@ -112,8 +113,14 @@ jobs:
                  "$PIRU_ANDROID/downloads/ndk.zip"
           df -h "$GITHUB_WORKSPACE"
 
+      - name: Configure Git transport
+        run: git config --global http.version HTTP/1.1
+
       - name: Substance database
-        run: pipeline/fetch-db.sh
+        run: |
+          curl -fsSL --retry 3 https://github.com/kageroumado/piru/releases/download/android-v1.15/Piru-1.15.apk -o "$RUNNER_TEMP/reference.apk"
+          unzip -p "$RUNNER_TEMP/reference.apk" assets/piru/module/Resources/piru-substances.sqlite > "$RUNNER_TEMP/reference.sqlite"
+          PIRU_DB_URL="file://$RUNNER_TEMP/reference.sqlite" pipeline/fetch-db.sh
 
       # staging clones six vendored repositories, and a runner's network drops one of
       # them often enough to fail the whole build on a clone that would work a minute
