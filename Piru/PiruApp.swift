@@ -47,7 +47,13 @@ struct PiruApp: App {
     @Environment(\.scenePhase) private var scenePhase
 
     init() {
-        guard !Self.isRunningUnitTests else { return }
+        if Self.isRunningUnitTests {
+            // Start the off-main catalog batch prewarm at host launch so
+            // synchronous tests that read `SubstanceStore.shared.all` find
+            // the cache warm without running the rest of production startup.
+            _ = SubstanceStore.shared
+            return
+        }
 
         // Release every GRDB lock when the app is backgrounded, before the first
         // connection opens (the store probe in `openStore` is one): a lock held
@@ -142,6 +148,9 @@ struct PiruApp: App {
         WindowGroup {
             if Self.isRunningUnitTests {
                 Color.clear
+                    .task {
+                        await SubstanceStore.shared.ensureAllLoaded()
+                    }
             } else {
                 ProfileRoot {
                     SkinnedRoot {
