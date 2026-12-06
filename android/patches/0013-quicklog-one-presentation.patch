@@ -106,7 +106,7 @@ index 0891a67b..abf62256 100644
 +        /// collapsed tray and its Log button, or more room to edit or search.
 +        private var androidDockHeight: CGFloat {
 +            let height = containerHeight > 0 ? containerHeight : 800
-+            if searchActive || !tray.expandedItemIDs.isEmpty { return height * 0.88 }
++            if searchActive || !tray.expandedItemIDs.isEmpty { return max(104, height - 12) }
 +            return tray.isEmpty ? 104 : height * 0.62
 +        }
 +    #endif
