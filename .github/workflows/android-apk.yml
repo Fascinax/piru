@@ -48,6 +48,7 @@ jobs:
           # The substance database is fetched by pipeline/fetch-db.sh, which asks git
           # for the root of the tree, so the history has to be there.
           fetch-depth: 1
+          persist-credentials: false
 
       - name: JDK 21
         run: |
@@ -111,6 +112,9 @@ jobs:
                  "$PIRU_ANDROID/downloads/android.artifactbundle.tar.gz" \
                  "$PIRU_ANDROID/downloads/ndk.zip"
           df -h "$GITHUB_WORKSPACE"
+
+      - name: Configure Git transport
+        run: git config --global http.version HTTP/1.1
 
       - name: Substance database
         run: |
