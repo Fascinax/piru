@@ -96,5 +96,5 @@ workflows:
     environment:
       xcode: "26.4"
       vars:
-        BENCHMARK_REVISION: "527c336779a84b1a7b56d42f7c5e9769806c37be"
+        BENCHMARK_REVISION: "daab7018c445c3767a5d59e46c429d632034148d"
         PREBOOT_SIMULATOR: "no"
