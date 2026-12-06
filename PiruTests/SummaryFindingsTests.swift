@@ -3,7 +3,7 @@ import Testing
 @testable import Piru
 
 @Suite("SummaryFindings")
-struct SummaryFindingsTests {
+nonisolated struct SummaryFindingsTests {
     private func substance(_ name: String, _ currency: ExposureCurrency) -> SummarySubstance {
         SummarySubstance(name: name, displayName: name, tint: P3Color(red: 0.917, green: 0.200, blue: 0.139), unit: "mg", currency: currency)
     }

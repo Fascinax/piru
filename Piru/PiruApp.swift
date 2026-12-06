@@ -35,12 +35,20 @@ import WidgetKit
 /// shared with the Android host; this type adds what only Apple platforms have.
 @main
 struct PiruApp: App {
+    /// True when Xcode launched the app solely as the unit-test host.
+    /// Skipping production launch work keeps the main actor and global
+    /// singletons idle while tests run.
+    private static let isRunningUnitTests =
+        ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
+
     /// Whose journal is open, and its store. The root view reads the store from
     /// here, so a profile switch rebuilds the tree on the new one.
     private let profiles = ProfileDirectory.shared
     @Environment(\.scenePhase) private var scenePhase
 
     init() {
+        guard !Self.isRunningUnitTests else { return }
+
         // Release every GRDB lock when the app is backgrounded, before the first
         // connection opens (the store probe in `openStore` is one): a lock held
         // into suspension is a 0xdead10cc kill. See DatabaseSuspension.
@@ -132,26 +140,30 @@ struct PiruApp: App {
 
     var body: some Scene {
         WindowGroup {
-            ProfileRoot {
-                SkinnedRoot {
-                    if AppIdentity.isLegacy {
-                        AppMovedView()
-                    } else {
-                        root
+            if Self.isRunningUnitTests {
+                Color.clear
+            } else {
+                ProfileRoot {
+                    SkinnedRoot {
+                        if AppIdentity.isLegacy {
+                            AppMovedView()
+                        } else {
+                            root
+                        }
                     }
                 }
-            }
-            #if !os(iOS)
-            .privacyShield()
-            #endif
-            #if DEBUG && os(iOS)
-            .statusBarHidden(ScreenshotTour.wantsWallpapers)
-            #endif
-            .task {
-                await ProtectedData.shared.waitUntilAvailable()
-                guard !AppIdentity.isLegacy, let container = profiles.openedActiveContainer else { return }
-                WidgetCenter.shared.reloadAllTimelines()
-                await AppLaunch.finishLaunching(container: container, hooks: Self.launchHooks)
+                #if !os(iOS)
+                .privacyShield()
+                #endif
+                #if DEBUG && os(iOS)
+                .statusBarHidden(ScreenshotTour.wantsWallpapers)
+                #endif
+                .task {
+                    await ProtectedData.shared.waitUntilAvailable()
+                    guard !AppIdentity.isLegacy, let container = profiles.openedActiveContainer else { return }
+                    WidgetCenter.shared.reloadAllTimelines()
+                    await AppLaunch.finishLaunching(container: container, hooks: Self.launchHooks)
+                }
             }
         }
         #if os(macOS)
@@ -160,6 +172,7 @@ struct PiruApp: App {
         .commands { ProfileCommands(directory: profiles) }
         #endif
         .onChange(of: scenePhase) { _, phase in
+            guard !Self.isRunningUnitTests else { return }
             // Only an unlocked device brings the app forward, so this is also
             // where a missed availability notification is caught up on.
             if phase == .active { ProtectedData.shared.refresh() }
