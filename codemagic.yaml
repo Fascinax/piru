@@ -49,7 +49,7 @@ definitions:
           set -euo pipefail
           /usr/bin/time -p gtimeout --signal=INT --kill-after=30s 30m \
             xcodebuild -scheme Piru \
-            -destination 'platform=iOS Simulator,name=iPhone 17 Pro,OS=26.4' \
+            -destination 'platform=iOS Simulator,name=iPhone 17 Pro,OS=26.4.1' \
             -derivedDataPath "$CM_BUILD_DIR/DerivedData" \
             build-for-testing 2>&1 | tee benchmark-results/build.log | tail -25 \
             || { grep -E '(error|fatal error): ' benchmark-results/build.log | sort -u | head -60; exit 1; }
@@ -59,7 +59,7 @@ definitions:
           status=0
           /usr/bin/time -p gtimeout --signal=INT --kill-after=30s 25m \
             xcodebuild -scheme Piru \
-            -destination 'platform=iOS Simulator,name=iPhone 17 Pro,OS=26.4' \
+            -destination 'platform=iOS Simulator,name=iPhone 17 Pro,OS=26.4.1' \
             -derivedDataPath "$CM_BUILD_DIR/DerivedData" \
             -parallel-testing-enabled NO \
             -test-timeouts-enabled YES \
