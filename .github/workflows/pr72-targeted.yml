@@ -1,0 +1,23 @@
+name: PR 72 clock and export validation
+on:
+  push:
+    branches: [validation/pr72-clock-tests]
+permissions:
+  contents: read
+jobs:
+  targeted:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - run: pipeline/fetch-db.sh
+      - run: sudo xcode-select -s "$(ls -d /Applications/Xcode*.app | sort -V | tail -1)"
+      - run: |
+          xcodebuild -scheme Piru \
+            -destination 'platform=iOS Simulator,name=iPhone 17 Pro' \
+            -parallel-testing-enabled NO \
+            -only-testing:PiruTests/CalendarSessionDayTests \
+            -only-testing:PiruTests/ExportCoverageTests \
+            -only-testing:PiruTests/ExportRoundTripTests \
+            test
+
