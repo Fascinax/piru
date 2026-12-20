@@ -1,0 +1,36 @@
+workflows:
+  piru-quick-drinks:
+    name: Piru Quick Drinks iPhone validation
+    instance_type: mac_mini_m2
+    max_build_duration: 45
+    scripts:
+      - name: Fetch database and prepare Metal
+        script: |
+          set -euo pipefail
+          pipeline/fetch-db.sh
+          if ! xcrun --sdk iphonesimulator metal --version; then
+            xcodebuild -downloadComponent MetalToolchain
+            xcrun --kill-cache
+          fi
+      - name: Build and verify the embedded widget
+        script: |
+          set -euo pipefail
+          mkdir -p validation-results
+          device=$(xcrun simctl list devices available -j | jq -r '[.devices[][] | select(.name == "iPhone 17 Pro")][0].udid // empty')
+          test -n "$device"
+          xcodebuild -scheme Piru -destination "id=$device" -derivedDataPath DerivedData build-for-testing 2>&1 | tee validation-results/build.log
+          app=$(find DerivedData/Build/Products -name Piru.app -type d | head -1)
+          test -d "$app/PlugIns/PiruWidget.appex"
+          xcrun simctl boot "$device" || xcrun simctl bootstatus "$device" -b
+          xcrun simctl bootstatus "$device" -b
+          xcrun simctl install "$device" "$app"
+          bundle_id=$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$app/Info.plist")
+          xcrun simctl launch "$device" "$bundle_id"
+      - name: Verify drink preset persistence
+        script: |
+          set -euo pipefail
+          device=$(xcrun simctl list devices booted -j | jq -r '[.devices[][] | select(.name == "iPhone 17 Pro")][0].udid // empty')
+          test -n "$device"
+          xcodebuild -scheme Piru -destination "id=$device" -derivedDataPath DerivedData -parallel-testing-enabled NO -only-testing:PiruTests/CustomDrinkPresetTests -resultBundlePath validation-results/Drinks.xcresult test-without-building 2>&1 | tee validation-results/test.log
+    artifacts:
+      - validation-results/**
