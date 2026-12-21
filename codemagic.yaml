@@ -93,6 +93,29 @@ workflows:
             "$PIRU_ANDROID_STAGE/Android/gradle.properties" || true
           printf '\nkotlin.compiler.execution.strategy=in-process\n' \
             >> "$PIRU_ANDROID_STAGE/Android/gradle.properties"
+          # AndroidX AARs now require compileSdk 37.1. Retain the app's targetSdk.
+          (set +o pipefail; yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_HOME" 'platforms;android-37.1')
+          python3 - "$PIRU_ANDROID_STAGE" <<'PY'
+          from pathlib import Path
+          import re
+          import sys
+          stage = Path(sys.argv[1])
+          count = 0
+          for root in (stage / "Android", stage / ".build/plugins/outputs"):
+              for file in root.rglob("build.gradle.kts"):
+                  text = file.read_text()
+                  patched, matches = re.subn(
+                      r"(?m)^( +)compileSdk\s*=.*$",
+                      r"compileSdk { version = release(37) { minorApiLevel = 1 } }",
+                      text,
+                  )
+                  if matches:
+                      file.write_text(patched)
+                      print(f"compileSdk 37.1: {file}")
+                      count += matches
+          if count < 2:
+              raise SystemExit("The app and generated Android modules must use compileSdk 37.1")
+          PY
           android/tools/package-apk.sh
 
           # Sign with a throwaway key
