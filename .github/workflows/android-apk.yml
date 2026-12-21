@@ -73,8 +73,9 @@ jobs:
           cat > "$RUNNER_TEMP/piru-host/bin/trash" <<'SH'
           #!/bin/bash
           set -euo pipefail
-          case "$PWD/$*" in
-            "$PIRU_ANDROID/downloads/expanded"|"$PIRU_ANDROID/downloads/ndk-expanded") rm -rf -- "$1" ;;
+          downloads=$(cd "$PIRU_ANDROID/downloads" && pwd -P)
+          case "$(pwd -P)/$*" in
+            "$downloads/expanded"|"$downloads/ndk-expanded") rm -rf -- "$1" ;;
             *) echo "Unexpected temporary directory: $PWD/$*" >&2; exit 1 ;;
           esac
           SH
