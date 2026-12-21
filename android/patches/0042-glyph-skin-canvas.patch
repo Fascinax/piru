@@ -1,0 +1,31 @@
+Keep the Glyph foreground and stain geometry on Android; SkipFuse GraphicsContext has no blur filter.
+
+diff --git a/Piru/Views/Components/SkinBackdrop.swift b/Piru/Views/Components/SkinBackdrop.swift
+index 843726c3..15324a94 100644
+--- a/Piru/Views/Components/SkinBackdrop.swift
++++ b/Piru/Views/Components/SkinBackdrop.swift
+@@ -815,7 +815,6 @@ private struct GardenPicture: View {
+             }
+             if !glows {
+                 context.drawLayer { stain in
+-                    stain.addFilter(.blur(radius: 2.6))
+                     for cell in cells {
+                         let ink = inks.indices.contains(cell.ink) ? inks[cell.ink] : Color.white
+                         stain.fill(
+@@ -829,16 +828,6 @@ private struct GardenPicture: View {
+                     }
+                 }
+             }
+-            if glows {
+-                context.drawLayer { halo in
+-                    halo.addFilter(.blur(radius: 5))
+-                    print(into: &halo, strength: 0.55)
+-                }
+-                context.drawLayer { halo in
+-                    halo.addFilter(.blur(radius: 1.8))
+-                    print(into: &halo, strength: 0.8)
+-                }
+-            }
+             print(into: &context, strength: 1)
+         }
+     }
