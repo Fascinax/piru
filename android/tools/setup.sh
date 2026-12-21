@@ -20,7 +20,7 @@ if (( ${#missing} )); then
 fi
 mkdir -p "$PIRU_ANDROID"/{downloads,swift-sdks} "${PIRU_SWIFT_TOOLCHAIN:h}" "$ANDROID_AVD_HOME"
 cd "$PIRU_ANDROID/downloads"
-fetch() { [[ -f "$2" ]] || curl -fL --progress-bar -o "$2" "$1"; }
+fetch() { [[ -f "$2" ]] || { curl -fL --retry 4 --retry-all-errors --progress-bar -o "$2.part" "$1" && mv "$2.part" "$2"; }; }
 
 fetch "https://download.swift.org/${SWIFT_VERSION_TAG:l}/xcode/$SWIFT_VERSION_TAG/$SWIFT_VERSION_TAG-osx.pkg" swift.pkg
 fetch "https://download.swift.org/${SWIFT_VERSION_TAG:l}/android-sdk/$SWIFT_VERSION_TAG/${SWIFT_VERSION_TAG}_android.artifactbundle.tar.gz" android.artifactbundle.tar.gz
