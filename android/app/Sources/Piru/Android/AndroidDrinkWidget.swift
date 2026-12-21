@@ -87,6 +87,7 @@ import SwiftData
             SessionService.assignSession(for: entry, in: context)
             do {
                 try context.save()
+                DoseLogService.shared.changed()
                 return true
             } catch {
                 context.rollback()

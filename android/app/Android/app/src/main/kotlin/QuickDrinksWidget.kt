@@ -88,6 +88,7 @@ class QuickDrinksWidget : AppWidgetProvider() {
             val background = color("background", if (dark) "#170F21" else "#FAF6FA")
             val root = RemoteViews(context.packageName, R.layout.widget_quick_drinks)
             tint(root, R.id.drink_root, background)
+            root.setTextViewText(R.id.drink_title, feedback ?: context.getString(R.string.widget_drinks_title))
             root.setTextColor(R.id.drink_title, ink)
             root.setTextColor(R.id.drink_other, ink)
             root.setTextColor(R.id.drink_feedback, muted)
@@ -137,7 +138,7 @@ class QuickDrinksWidget : AppWidgetProvider() {
                 ))
                 root.addView(R.id.drink_cards, card)
             }
-            val message = feedback ?: if (count == 0) context.getString(R.string.widget_drinks_open) else null
+            val message = if (count == 0) context.getString(R.string.widget_drinks_open) else null
             root.setTextViewText(R.id.drink_feedback, message.orEmpty())
             root.setViewVisibility(R.id.drink_feedback, if (message == null) android.view.View.GONE else android.view.View.VISIBLE)
             root.setOnClickPendingIntent(R.id.drink_feedback, open)
