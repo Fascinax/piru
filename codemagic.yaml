@@ -88,6 +88,7 @@ workflows:
           # Package the APK
           export PIRU_CONFIG="release"
           export PIRU_UNSIGNED="1"
+          export PIRU_PROFILE=debuggable
           sed -i '' -e 's/^org.gradle.jvmargs=.*/org.gradle.jvmargs=-Xmx11g/' \
                      -e 's/^kotlin.daemon.jvmargs=.*/kotlin.daemon.jvmargs=-Xmx11g/' \
             "$PIRU_ANDROID_STAGE/Android/gradle.properties" || true
