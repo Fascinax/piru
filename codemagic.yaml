@@ -100,21 +100,24 @@ workflows:
           import re
           import sys
           stage = Path(sys.argv[1])
-          count = 0
-          for root in (stage / "Android", stage / ".build/plugins/outputs"):
-              for file in root.rglob("build.gradle.kts"):
-                  text = file.read_text()
-                  patched, matches = re.subn(
-                      r"(?m)^( +)compileSdk\s*=.*$",
-                      r"\1compileSdk { version = release(37) { minorApiLevel = 1 } }",
-                      text,
-                  )
-                  if matches:
-                      file.write_text(patched)
-                      print(f"compileSdk 37.1: {file}")
-                      count += matches
-          if count < 2:
-              raise SystemExit("The app and generated Android modules must use compileSdk 37.1")
+          modules = [
+              stage / "Android/app/build.gradle.kts",
+              *stage.glob(".build/plugins/outputs/*/Piru/destination/skipstone/Piru/build.gradle.kts"),
+          ]
+          if len(modules) != 2:
+              raise SystemExit(f"Expected the app and generated Piru modules, got {modules}")
+          for file in modules:
+              text = file.read_text()
+              patched, matches = re.subn(
+                  r"(?m)^( +)compileSdk\s*=.*$",
+                  r"\1compileSdk { version = release(37) { minorApiLevel = 1 } }",
+                  text,
+              )
+              if matches != 1:
+                  raise SystemExit(f"Expected one compileSdk assignment in {file}")
+              file.chmod(file.stat().st_mode | 0o200)
+              file.write_text(patched)
+              print(f"compileSdk 37.1: {file}")
           PY
           android/tools/package-apk.sh
 
