@@ -19,9 +19,7 @@ permissions:
 jobs:
   apk:
     name: ARM64 APK (release)
-    # macos-latest: macos-15 is no longer a label GitHub schedules, and macos-14's
-    # Xcode is too old for the package's swift-tools-version.
-    runs-on: macos-latest
+    runs-on: macos-26-intel
     timeout-minutes: 300
     env:
       # The stage, the toolchain and the build products live beside the checkout, not in
