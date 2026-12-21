@@ -9,7 +9,7 @@ workflows:
       - name: Fetch database and prepare Metal
         script: |
           set -euo pipefail
-          pipeline/fetch-db.sh
+          PIRU_DB_URL=https://raw.githubusercontent.com/Fascinax/piru/9edc2ac29acdb2795d4de8f6ae81f1ffd8f80c6a/Piru/Data/piru-substances.sqlite pipeline/fetch-db.sh
           if ! xcrun --sdk iphonesimulator metal --version; then
             xcodebuild -downloadComponent MetalToolchain
             xcrun --kill-cache
