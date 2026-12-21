@@ -48,11 +48,15 @@ jobs:
           fetch-depth: 1
 
       - name: JDK 21
-        run: |
-          brew install openjdk@21
-          echo "JAVA_HOME=$(brew --prefix openjdk@21)/libexec/openjdk.jdk/Contents/Home" >> "$GITHUB_ENV"
+        uses: actions/setup-java@v4
+        timeout-minutes: 10
+        with:
+          distribution: temurin
+          java-version: '21'
 
       - name: Host tools
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: '1'
         run: |
           brew install librsvg trash
           # Gradle 9.4.1, the version the Android plugin 9.2 asks for; brew's current
