@@ -106,7 +106,7 @@ workflows:
                   text = file.read_text()
                   patched, matches = re.subn(
                       r"(?m)^( +)compileSdk\s*=.*$",
-                      r"compileSdk { version = release(37) { minorApiLevel = 1 } }",
+                      r"\1compileSdk { version = release(37) { minorApiLevel = 1 } }",
                       text,
                   )
                   if matches:
