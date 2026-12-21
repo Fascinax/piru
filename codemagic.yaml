@@ -101,24 +101,23 @@ workflows:
           import re
           import sys
           stage = Path(sys.argv[1])
-          modules = [
-              stage / "Android/app/build.gradle.kts",
-              *stage.glob(".build/plugins/outputs/*/Piru/destination/skipstone/Piru/build.gradle.kts"),
-          ]
-          if len(modules) != 2:
-              raise SystemExit(f"Expected the app and generated Piru modules, got {modules}")
-          for file in modules:
-              text = file.read_text()
-              patched, matches = re.subn(
-                  r"(?m)^( +)compileSdk\s*=.*$",
-                  r"\1compileSdk { version = release(37) { minorApiLevel = 1 } }",
-                  text,
-              )
-              if matches != 1:
-                  raise SystemExit(f"Expected one compileSdk assignment in {file}")
-              file.chmod(file.stat().st_mode | 0o200)
-              file.write_text(patched)
-              print(f"compileSdk 37.1: {file}")
+          roots = (stage / "Android", stage / ".build/plugins/outputs")
+          count = 0
+          for root in roots:
+              for file in root.rglob("build.gradle.kts"):
+                  text = file.read_text()
+                  patched, matches = re.subn(
+                      r"(?m)^( +)compileSdk\s*=.*$",
+                      r"\1compileSdk { version = release(37) { minorApiLevel = 1 } }",
+                      text,
+                  )
+                  if matches:
+                      file.chmod(file.stat().st_mode | 0o200)
+                      file.write_text(patched)
+                      print(f"compileSdk 37.1: {file}")
+                      count += matches
+          if count < 3:
+              raise SystemExit("Expected the app, Piru bridge and generated dependencies")
           PY
           android/tools/package-apk.sh
 
