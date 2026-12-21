@@ -55,10 +55,31 @@ jobs:
           java-version: '21'
 
       - name: Host tools
-        env:
-          HOMEBREW_NO_AUTO_UPDATE: '1'
+        timeout-minutes: 10
         run: |
-          brew install librsvg trash
+          mkdir -p "$RUNNER_TEMP/piru-host/bin"
+          npm install --prefix "$RUNNER_TEMP/piru-host" --no-audit --no-fund @resvg/resvg-js@2.6.2
+          cat > "$RUNNER_TEMP/piru-host/bin/rsvg-convert" <<'JS'
+          #!/usr/bin/env node
+          const fs = require("node:fs");
+          const { Resvg } = require("../node_modules/@resvg/resvg-js");
+          const [, , widthFlag, width, heightFlag, height, input, outputFlag, output] = process.argv;
+          if (widthFlag !== "-w" || heightFlag !== "-h" || outputFlag !== "-o" || width !== height) {
+            throw new Error("Expected the square launcher icon conversion");
+          }
+          const renderer = new Resvg(fs.readFileSync(input), { fitTo: { mode: "width", value: Number(width) } });
+          fs.writeFileSync(output, renderer.render().asPng());
+          JS
+          cat > "$RUNNER_TEMP/piru-host/bin/trash" <<'SH'
+          #!/bin/bash
+          set -euo pipefail
+          case "$PWD/$*" in
+            "$PIRU_ANDROID/downloads/expanded"|"$PIRU_ANDROID/downloads/ndk-expanded") rm -rf -- "$1" ;;
+            *) echo "Unexpected temporary directory: $PWD/$*" >&2; exit 1 ;;
+          esac
+          SH
+          chmod +x "$RUNNER_TEMP/piru-host/bin/"*
+          echo "$RUNNER_TEMP/piru-host/bin" >> "$GITHUB_PATH"
           # Gradle 9.4.1, the version the Android plugin 9.2 asks for; brew's current
           # Gradle may be past what it accepts.
           curl -fsSL -o "$RUNNER_TEMP/gradle.zip" \
