@@ -113,7 +113,7 @@ jobs:
           df -h "$GITHUB_WORKSPACE"
 
       - name: Substance database
-        run: pipeline/fetch-db.sh
+        run: PIRU_DB_URL=https://raw.githubusercontent.com/Fascinax/piru/9edc2ac29acdb2795d4de8f6ae81f1ffd8f80c6a/Piru/Data/piru-substances.sqlite pipeline/fetch-db.sh
 
       # staging clones six vendored repositories, and a runner's network drops one of
       # them often enough to fail the whole build on a clone that would work a minute
@@ -159,10 +159,36 @@ jobs:
             "$PIRU_ANDROID_STAGE/Android/gradle.properties" || true
           printf '\nkotlin.compiler.execution.strategy=in-process\n' \
             >> "$PIRU_ANDROID_STAGE/Android/gradle.properties"
+          # AndroidX AARs now require compileSdk 37.1. Retain the app's targetSdk.
+          (set +o pipefail; yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_HOME" 'platforms;android-37.1')
+          python3 - "$PIRU_ANDROID_STAGE" <<'PY'
+          from pathlib import Path
+          import re
+          import sys
+          stage = Path(sys.argv[1])
+          roots = (stage / "Android", stage / ".build/plugins/outputs")
+          count = 0
+          for root in roots:
+              for file in root.rglob("build.gradle.kts"):
+                  text = file.read_text()
+                  patched, matches = re.subn(
+                      r"(?m)^( +)compileSdk\s*=.*$",
+                      r"\1compileSdk { version = release(37) { minorApiLevel = 1 } }",
+                      text,
+                  )
+                  if matches:
+                      file.chmod(file.stat().st_mode | 0o200)
+                      file.write_text(patched)
+                      print(f"compileSdk 37.1: {file}")
+                      count += matches
+          if count < 3:
+              raise SystemExit("Expected the app, Piru bridge and generated dependencies")
+          PY
           android/tools/package-apk.sh
         env:
           PIRU_CONFIG: release
           PIRU_UNSIGNED: 1
+          PIRU_PROFILE: debuggable
 
       - name: Sign with a throwaway key
         run: |
