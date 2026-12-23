@@ -1,5 +1,18 @@
 import SwiftData
 import SwiftUI
+import WidgetKit
+
+@MainActor
+func saveDrinkPresetChanges(in context: ModelContext) {
+    do {
+        try context.save()
+        #if os(iOS)
+            WidgetCenter.shared.reloadTimelines(ofKind: "QuickDrinks")
+        #endif
+    } catch {
+        // A failed save leaves the widget on its last persisted presets.
+    }
+}
 
 #if canImport(UIKit)
     import UIKit
@@ -89,14 +102,14 @@ struct DrinkPresetManagerView: View {
         for (index, preset) in ordered.enumerated() {
             preset.sortOrder = Double(index)
         }
-        try? modelContext.save()
+        saveDrinkPresetChanges(in: modelContext)
     }
 
     private func delete(at offsets: IndexSet) {
         for index in offsets {
             modelContext.delete(presets[index])
         }
-        try? modelContext.save()
+        saveDrinkPresetChanges(in: modelContext)
     }
 }
 
@@ -302,7 +315,7 @@ struct DrinkPresetForm: View {
                 substanceName: lower, sortOrder: maxOrder + 1,
             ))
         }
-        try? modelContext.save()
+        saveDrinkPresetChanges(in: modelContext)
         dismiss()
     }
 }
