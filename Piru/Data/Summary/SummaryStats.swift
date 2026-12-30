@@ -40,6 +40,22 @@ nonisolated struct SummaryDose: Sendable {
     let exposure: Double?
     /// How the dose enters and leaves the body, for the overlap pass; `nil` when unmodeled.
     let kinetics: DoseKinetics?
+    /// ``DoseEntry/timeZoneIdentifier``: the zone the dose was logged in.
+    let timeZoneIdentifier: String?
+
+    init(
+        substanceIndex: Int,
+        timestamp: Date,
+        exposure: Double?,
+        kinetics: DoseKinetics?,
+        timeZoneIdentifier: String? = nil,
+    ) {
+        self.substanceIndex = substanceIndex
+        self.timestamp = timestamp
+        self.exposure = exposure
+        self.kinetics = kinetics
+        self.timeZoneIdentifier = timeZoneIdentifier
+    }
 }
 
 // MARK: - Report outputs
@@ -209,14 +225,15 @@ nonisolated enum SummaryStats {
         calendar: Calendar, boundaryHour: Int,
     ) -> HolidayStats {
         let opens = journalStart.map { max(start, min($0, end)) } ?? start
-        let startDay = calendar.journalDay(for: opens, boundaryHour: boundaryHour)
-        let endDay = calendar.journalDay(for: end, boundaryHour: boundaryHour)
-        let totalDays = max(1, (calendar.dateComponents([.day], from: startDay, to: endDay).day ?? 0) + 1)
-
         var used = Set<Date>()
         for dose in doses where dose.timestamp >= start && dose.timestamp <= end {
-            used.insert(calendar.journalDay(for: dose.timestamp, boundaryHour: boundaryHour))
+            used.insert(calendar.journalDay(for: dose.timestamp, loggedIn: dose.timeZoneIdentifier, boundaryHour: boundaryHour))
         }
+        let baseStart = calendar.journalDay(for: opens, boundaryHour: boundaryHour)
+        let baseEnd = calendar.journalDay(for: end, boundaryHour: boundaryHour)
+        let startDay = min(baseStart, used.min() ?? baseStart)
+        let endDay = max(baseEnd, used.max() ?? baseEnd)
+        let totalDays = max(1, (calendar.dateComponents([.day], from: startDay, to: endDay).day ?? 0) + 1)
 
         var longestBreak = 0
         var run = 0
@@ -261,7 +278,10 @@ nonisolated enum SummaryStats {
                 let value = dose.exposure ?? 0
                 runningTotal += value
                 cumulative.append(ExposureStat.Point(id: i, date: dose.timestamp, total: runningTotal))
-                perDay[calendar.journalDay(for: dose.timestamp, boundaryHour: boundaryHour), default: 0] += value
+                perDay[
+                    calendar.journalDay(for: dose.timestamp, loggedIn: dose.timeZoneIdentifier, boundaryHour: boundaryHour),
+                    default: 0,
+                ] += value
             }
             out.append(ExposureStat(
                 substanceIndex: index,

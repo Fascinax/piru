@@ -195,6 +195,9 @@ enum DoseNotificationManager {
     /// over raw dose scans.
     static func syncMedReminders(in context: ModelContext) {
         guard !context.container.isLaunchFallback, remindsFromCurrentJournal else { return }
+        guard TimeZoneMonitor.shared.reconcileStoreIfNeeded(container: context.container, profileID: ProfileScope.currentID) != .failed else {
+            return
+        }
         RoutineOccurrenceService.reconcile(in: context)
         scheduleMedReminders(in: context)
         pushMedsToWatch()
@@ -208,6 +211,9 @@ enum DoseNotificationManager {
         // The launch's temporary store lists no meds, and scheduling from it
         // would withdraw every routine reminder (``ModelContainer/isLaunchFallback``).
         guard !container.isLaunchFallback, remindsFromCurrentJournal else { return }
+        guard TimeZoneMonitor.shared.reconcileStoreIfNeeded(container: container, profileID: ProfileScope.currentID) != .failed else {
+            return
+        }
         if await RoutineOccurrenceService.needsReconcile(container: container) {
             RoutineOccurrenceService.reconcile(in: container.mainContext)
             // Only a changed day changes the watch's checklist; the watch session

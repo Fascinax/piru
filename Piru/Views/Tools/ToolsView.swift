@@ -260,25 +260,29 @@ private struct MyMedsToolCard: View {
     @State private var warmed = false
 
     init() {
-        let yesterdayStart = Self.yesterdayStart
+        let occurrenceCutoff = Self.occurrenceQueryCutoff
         _recentOccurrences = Query(
-            filter: #Predicate<RoutineOccurrence> { $0.dueDay >= yesterdayStart },
+            filter: #Predicate<RoutineOccurrence> { $0.dueDay >= occurrenceCutoff },
         )
     }
 
-    private static var yesterdayStart: Date {
+    private static var occurrenceQueryCutoff: Date {
         let calendar = Calendar.current
         let today = calendar.journalDay(for: .now)
-        return calendar.date(byAdding: .day, value: -1, to: today) ?? today
+        let yesterday = calendar.date(byAdding: .day, value: -1, to: today) ?? today
+        return yesterday.addingTimeInterval(-26 * 3_600)
     }
 
     /// The journal day's occurrences, the same day the My Meds card shows.
     private var todayOccurrences: [RoutineOccurrence] {
-        let today = Calendar.current.journalDay(for: .now)
-        return recentOccurrences.filter { $0.dueDay >= today }
+        let calendar = Calendar.current
+        let today = calendar.journalDay(for: .now)
+        let tomorrow = calendar.journalDay(after: today)
+        return recentOccurrences.filter { $0.dueDay >= today && $0.dueDay < tomorrow }
     }
 
     var body: some View {
+        let _ = TimeZoneMonitor.shared.revision
         GlanceCard(icon: "pills", title: Text("My Meds"), route: .myMeds) {
             if items.isEmpty {
                 Text("Set up your daily medications and supplements")

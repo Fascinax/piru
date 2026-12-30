@@ -146,19 +146,24 @@ nonisolated extension UsageAnalytics {
         for substance in index.substancesByDays {
             guard let positions = index.bySubstance[substance],
                   (index.daysBySubstance[substance]?.count ?? 0) >= minimumSpanDays else { continue }
-            var days: [UsageDaySpanDay] = []
-            var multiDose = 0
-            var cursor = 0
-            while cursor < positions.count {
-                let first = index.entries[positions[cursor]]
-                var end = cursor
-                while end + 1 < positions.count, index.entries[positions[end + 1]].day == first.day {
-                    end += 1
+            var byDay: [Int: (first: Double, last: Double, count: Int)] = [:]
+            for position in positions {
+                let entry = index.entries[position]
+                if let existing = byDay[entry.day] {
+                    byDay[entry.day] = (
+                        first: min(existing.first, entry.clock),
+                        last: max(existing.last, entry.clock),
+                        count: existing.count + 1,
+                    )
+                } else {
+                    byDay[entry.day] = (first: entry.clock, last: entry.clock, count: 1)
                 }
-                if end > cursor { multiDose += 1 }
-                days.append(UsageDaySpanDay(day: first.day, first: first.clock, last: index.entries[positions[end]].clock))
-                cursor = end + 1
             }
+            let days = byDay.keys.sorted().compactMap { day -> UsageDaySpanDay? in
+                guard let span = byDay[day] else { return nil }
+                return UsageDaySpanDay(day: day, first: span.first, last: span.last)
+            }
+            let multiDose = byDay.values.count { $0.count > 1 }
             guard let typicalFirst = median(days.map(\.first)), let typicalLast = median(days.map(\.last)) else { continue }
             let spread = median(days.map { abs($0.first - typicalFirst) }) ?? 0
             bySubstance[substance] = UsageDaySpan(
@@ -339,21 +344,18 @@ nonisolated extension UsageAnalytics {
             var perDay: [Double] = []
             var waitBins = Array(repeating: 0, count: overflowBin + 1)
             var waits: [Double] = []
-            var cursor = 0
-            while cursor < positions.count {
-                let day = index.entries[positions[cursor]].day
-                var end = cursor
-                while end + 1 < positions.count, index.entries[positions[end + 1]].day == day {
-                    let wait = index.entries[positions[end + 1]].snapshot.timestamp
-                        .timeIntervalSince(index.entries[positions[end]].snapshot.timestamp) / 60
+            let byDay = Dictionary(grouping: positions) { index.entries[$0].day }
+            for day in byDay.keys.sorted() {
+                guard let dayPositions = byDay[day], !dayPositions.isEmpty else { continue }
+                for pair in zip(dayPositions, dayPositions.dropFirst()) {
+                    let wait = index.entries[pair.1].snapshot.timestamp
+                        .timeIntervalSince(index.entries[pair.0].snapshot.timestamp) / 60
                     waits.append(wait)
                     waitBins[min(overflowBin, max(0, Int(wait / 30)))] += 1
-                    end += 1
                 }
-                let doses = end - cursor + 1
+                let doses = dayPositions.count
                 split[min(doses, 4) - 1] += 1
                 perDay.append(Double(doses))
-                cursor = end + 1
             }
             guard perDay.count >= minimumSpanDays, perDay.count - split[0] >= minimumMultiDoseDays else { continue }
             bySubstance[substance] = UsageDayDoseProfile(
@@ -374,12 +376,20 @@ nonisolated extension UsageAnalytics {
     /// molecule never pair: a second dose of the same substance is a redose,
     /// which Doses in a day reads.
     static func orderPairs(_ index: UsageJournalIndex) -> [UsageOrderPair] {
+        var firstDosesByDay: [Int: [Int: (molecule: Int, at: Date)]] = [:]
+        for entry in index.entries {
+            let substance = entry.snapshot.substanceIndex
+            if firstDosesByDay[entry.day]?[substance] == nil {
+                firstDosesByDay[entry.day, default: [:]][substance] = (
+                    entry.snapshot.moleculeIndex, entry.snapshot.timestamp,
+                )
+            }
+        }
         var lags: [PairKey: [Double]] = [:]
-        var firstDoses: [Int: (molecule: Int, at: Date)] = [:]
-        var day = -1
-        func flush() {
+        for day in firstDosesByDay.keys.sorted() {
+            guard let firstDoses = firstDosesByDay[day] else { continue }
             let present = firstDoses.sorted { $0.key < $1.key }
-            guard present.count >= 2 else { return }
+            guard present.count >= 2 else { continue }
             for i in 0 ..< (present.count - 1) {
                 for j in (i + 1) ..< present.count where present[i].value.molecule != present[j].value.molecule {
                     let lag = present[j].value.at.timeIntervalSince(present[i].value.at) / 60
@@ -388,17 +398,6 @@ nonisolated extension UsageAnalytics {
                 }
             }
         }
-        for entry in index.entries {
-            if entry.day != day {
-                flush()
-                firstDoses.removeAll(keepingCapacity: true)
-                day = entry.day
-            }
-            if firstDoses[entry.snapshot.substanceIndex] == nil {
-                firstDoses[entry.snapshot.substanceIndex] = (entry.snapshot.moleculeIndex, entry.snapshot.timestamp)
-            }
-        }
-        flush()
 
         return lags.compactMap { key, lags -> UsageOrderPair? in
             guard lags.count >= minimumOrderDays else { return nil }
@@ -424,14 +423,16 @@ nonisolated extension UsageAnalytics {
     }
 
     static func dayStack(_ index: UsageJournalIndex) -> UsageDayStack {
+        var moleculesByDay: [Int: Set<Int>] = [:]
+        for entry in index.entries {
+            moleculesByDay[entry.day, default: []].insert(entry.snapshot.moleculeIndex)
+        }
         var counts = Array(repeating: 0, count: dayStackCeiling)
         var perDay: [Double] = []
         var most = 0
         var mostDay = 0
-        var molecules: Set<Int> = []
-        var day = -1
-        func flush() {
-            guard !molecules.isEmpty else { return }
+        for day in moleculesByDay.keys.sorted() {
+            guard let molecules = moleculesByDay[day], !molecules.isEmpty else { continue }
             counts[min(molecules.count, dayStackCeiling) - 1] += 1
             perDay.append(Double(molecules.count))
             if molecules.count >= most {
@@ -439,15 +440,6 @@ nonisolated extension UsageAnalytics {
                 mostDay = day
             }
         }
-        for entry in index.entries {
-            if entry.day != day {
-                flush()
-                molecules.removeAll(keepingCapacity: true)
-                day = entry.day
-            }
-            molecules.insert(entry.snapshot.moleculeIndex)
-        }
-        flush()
         return UsageDayStack(
             counts: counts, typical: Int((median(perDay) ?? 0).rounded()), most: most, mostDay: mostDay,
         )

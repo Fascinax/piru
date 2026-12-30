@@ -92,6 +92,10 @@ nonisolated struct PiruRoutineOccurrenceData: Codable {
     var substanceUID: String?
     var route: String
     var dueDay: Int64
+    /// Logical calendar date (`"YYYY-MM-DD"`); optional on decode for older files.
+    var dueDayKey: String?
+    /// Immutable Sync wire anchor for `"dueDay"`; optional on decode for older files.
+    var syncDueDay: Int64?
     var state: String
     var satisfyingEntryID: UUID?
     var slotMinutes: Int?
@@ -305,9 +309,10 @@ extension DataExportImport {
             routineOccurrences: occurrences.map {
                 PiruRoutineOccurrenceData(
                     routineName: $0.routineName, substance: $0.substance, substanceUID: $0.substanceUID,
-                    route: $0.routeRaw, dueDay: $0.dueDay.msSince1970, state: $0.stateRaw,
-                    satisfyingEntryID: $0.satisfyingEntryID, slotMinutes: $0.slotMinutes,
-                    syncGeneration: $0.syncGeneration,
+                    route: $0.routeRaw, dueDay: $0.dueDay.msSince1970, dueDayKey: $0.dueDayKey,
+                    syncDueDay: $0.syncDueDay?.msSince1970,
+                    state: $0.stateRaw, satisfyingEntryID: $0.satisfyingEntryID,
+                    slotMinutes: $0.slotMinutes, syncGeneration: $0.syncGeneration,
                 )
             },
             profile: profile.map(PiruProfileData.init),
@@ -439,25 +444,36 @@ extension DataExportImport {
     }
 
     private static func importRoutineOccurrences(_ list: [PiruRoutineOccurrenceData], context: ModelContext) throws {
-        func key(routine: String, substance: String, uid: String?, route: String, day: Date, slot: Int?) -> String {
+        func key(routine: String, substance: String, uid: String?, route: String, dayToken: String, slot: Int?) -> String {
             let identity = uid.flatMap { $0.isEmpty ? nil : $0 } ?? substance.lowercased()
-            return "\(routine)|\(identity)|\(route)|\(day.msSince1970)|\(slot.map(String.init) ?? "-")"
+            return "\(routine)|\(identity)|\(route)|\(dayToken)|\(slot.map(String.init) ?? "-")"
         }
         var seen = try Set(context.fetch(FetchDescriptor<RoutineOccurrence>()).map {
-            key(routine: $0.routineName, substance: $0.substance, uid: $0.substanceUID, route: $0.routeRaw, day: $0.dueDay, slot: $0.slotMinutes)
+            let token = $0.dueDayKey.flatMap { $0.isEmpty ? nil : $0 } ?? RoutineOccurrence.dayKey(for: $0.dueDay)
+            return key(
+                routine: $0.routineName, substance: $0.substance, uid: $0.substanceUID,
+                route: $0.routeRaw, dayToken: token, slot: $0.slotMinutes,
+            )
         })
         for data in list {
-            let day = Date(ms: data.dueDay)
+            let rawDay = Date(ms: data.dueDay)
+            let dayKey = data.dueDayKey.flatMap { $0.isEmpty ? nil : $0 }
+            let day = dayKey.flatMap { RoutineOccurrence.localMidnight(forDayKey: $0) } ?? rawDay
+            let token = dayKey ?? RoutineOccurrence.dayKey(for: day)
             let slot = data.slotMinutes.flatMap(importedSlot)
             let occurrenceKey = key(
                 routine: data.routineName, substance: data.substance, uid: data.substanceUID,
-                route: data.route, day: day, slot: slot,
+                route: data.route, dayToken: token, slot: slot,
             )
             guard seen.insert(occurrenceKey).inserted else { continue }
             let occurrence = RoutineOccurrence(
                 routineName: data.routineName, substance: data.substance, substanceUID: data.substanceUID,
-                route: .oral, dueDay: day, slotMinutes: slot,
+                route: .oral, dueDay: day, dueDayKey: dayKey,
+                syncDueDay: data.syncDueDay.map(Date.init(ms:)) ?? rawDay,
+                slotMinutes: slot,
             )
+            occurrence.dueDayKey = dayKey
+            occurrence.syncDueDay = data.syncDueDay.map(Date.init(ms:))
             occurrence.routeRaw = data.route
             occurrence.stateRaw = data.state
             occurrence.satisfyingEntryID = data.satisfyingEntryID

@@ -35,6 +35,17 @@ final class RoutineOccurrence {
     /// The journal day it is due on, as the start of the calendar date that
     /// day is named after (`Calendar.journalDay`).
     var dueDay: Date = Date.distantPast
+    /// Logical calendar date (`"YYYY-MM-DD"`) this occurrence belongs to,
+    /// independent of the device's time zone. Additive with `nil` default —
+    /// a pure lightweight migration. Keeps time zone re-anchoring unambiguous
+    /// across exact 24-hour date-line jumps and lets peers anchor `dueDay`
+    /// onto their own local midnight.
+    var dueDayKey: String?
+    /// Immutable Sync wire anchor for `"dueDay"` (the original creation midnight),
+    /// preserved untouched across local time-zone re-anchoring so `syncID` stays
+    /// stable across travel, peers in different zones converge without ping-pong,
+    /// and older builds (`v1.19-b105`) keep matching their local midnight.
+    var syncDueDay: Date?
     /// Backing storage for ``state``.
     var stateRaw: String = "pending"
     /// The `DoseEntry.id` that satisfied this occurrence (when `logged`).
@@ -52,6 +63,8 @@ final class RoutineOccurrence {
         substanceUID: String? = nil,
         route: RouteOfAdministration,
         dueDay: Date,
+        dueDayKey: String? = nil,
+        syncDueDay: Date? = nil,
         slotMinutes: Int? = nil,
     ) {
         self.routineName = routineName
@@ -59,7 +72,41 @@ final class RoutineOccurrence {
         self.substanceUID = substanceUID
         routeRaw = route.rawValue
         self.dueDay = dueDay
+        self.dueDayKey = dueDayKey ?? (dueDay == .distantPast ? nil : Self.dayKey(for: dueDay))
+        self.syncDueDay = syncDueDay ?? (dueDay == .distantPast ? nil : dueDay)
         self.slotMinutes = slotMinutes
+    }
+
+    /// Formats `date`'s calendar date in `timeZone` as `"YYYY-MM-DD"`.
+    nonisolated static func dayKey(for date: Date, in timeZone: TimeZone = .current) -> String {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = timeZone
+        let parts = calendar.dateComponents([.year, .month, .day], from: date)
+        let year = parts.year ?? 1970
+        let month = parts.month ?? 1
+        let day = parts.day ?? 1
+        return "\(pad(year, width: 4))-\(pad(month, width: 2))-\(pad(day, width: 2))"
+    }
+
+    /// Midnight of logical calendar date `key` (`"YYYY-MM-DD"`) in `timeZone`.
+    nonisolated static func localMidnight(forDayKey key: String, in timeZone: TimeZone = .current) -> Date? {
+        let pieces = key.split(separator: "-")
+        guard pieces.count == 3,
+              let year = Int(pieces[0]),
+              let month = Int(pieces[1]), (1 ... 12).contains(month),
+              let day = Int(pieces[2]), (1 ... 31).contains(day)
+        else { return nil }
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = timeZone
+        guard let date = calendar.date(from: DateComponents(year: year, month: month, day: day)) else { return nil }
+        let check = calendar.dateComponents([.year, .month, .day], from: date)
+        guard check.year == year, check.month == month, check.day == day else { return nil }
+        return calendar.startOfDay(for: date)
+    }
+
+    private nonisolated static func pad(_ value: Int, width: Int) -> String {
+        let digits = String(max(0, value))
+        return digits.count >= width ? digits : String(repeating: "0", count: width - digits.count) + digits
     }
 
     /// What happened to the due item. `missed` is neutral end-of-day history,

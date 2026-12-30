@@ -994,6 +994,9 @@ final class SyncCoordinator {
                 if changes.types.contains(InventoryItem.syncType) || changes.types.contains(DoseEntry.syncType) {
                     InventoryService.recomputeAll(in: context)
                 }
+                if changes.types.contains(RoutineOccurrence.syncType) {
+                    RoutineOccurrenceService.collapseDuplicates(in: context)
+                }
                 Self.refreshOwnersStores(for: changes.types, container: container)
                 // The rest moves what is on screen and what the device does for the owner: the
                 // stores the screens read, the live session, the reminders. While a linked

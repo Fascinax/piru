@@ -166,7 +166,8 @@ private enum Fields {
 
     static let routineOccurrence: [FieldCheck<RoutineOccurrence>] = [
         field("routineName", \.routineName), field("substance", \.substance), field("substanceUID", \.substanceUID),
-        field("routeRaw", \.routeRaw), field("dueDay", \.dueDay), field("stateRaw", \.stateRaw),
+        field("routeRaw", \.routeRaw), field("dueDay", \.dueDay), field("dueDayKey", \.dueDayKey),
+        field("syncDueDay", \.syncDueDay), field("stateRaw", \.stateRaw),
         field("satisfyingEntryID", \.satisfyingEntryID), field("slotMinutes", \.slotMinutes),
         field("syncGeneration", \.syncGeneration),
     ]
@@ -330,6 +331,8 @@ private let excludedSettingKeys: [String: String] = [
     "interactionCheckerPinnedSubstances": "quick-access pinned substances in the interaction checker",
     "journalResetDate": "reset bookkeeping",
     "journalResetGeneration": "reset bookkeeping",
+    "lastKnownStoreTimeZoneIdentifier": "this device's last observed time zone per profile, used to re-anchor local occurrence days after travel",
+    "lastKnownSystemTimeZoneIdentifier": "this device's last observed time zone, used to invalidate cached day views after travel",
     "sync.enabled": "this device's sync switch",
     "sync.pendingReplacement": "this device's sync state: a journal replacement sync has yet to carry out",
     "sync.activity.heard": "this device's sync state: when it last heard from another device",
@@ -701,7 +704,7 @@ struct ExportRoundTripTests {
 
         let occurrence = RoutineOccurrence(
             routineName: "Morning", substance: "Sertraline", substanceUID: "uid-sertraline", route: .sublingual,
-            dueDay: t0, slotMinutes: 480,
+            dueDay: Calendar.current.startOfDay(for: t0), slotMinutes: 480,
         )
         occurrence.state = .skipped
         occurrence.satisfyingEntryID = drink.id

@@ -25,12 +25,20 @@ enum RoutineOccurrenceService {
     /// `logged` rows whose dose disappeared revert to `pending`. Saves only
     /// when the plan has something to write: an unchanged day leaves the
     /// context untouched, so no `@Query` re-evaluates for nothing.
-    static func reconcile(in context: ModelContext, now: Date = .now) {
+    /// Returns `false` when a pending time-zone re-anchor failed so callers
+    /// (watch ingestion, manifest publication) defer instead of acting on
+    /// un-migrated occurrence rows.
+    @discardableResult
+    static func reconcile(in context: ModelContext, now: Date = .now) -> Bool {
+        guard TimeZoneMonitor.shared.reconcileStoreIfNeeded(container: context.container, profileID: ProfileScope.currentID) != .failed else {
+            return false
+        }
         let today = Calendar.current.journalDay(for: now)
         let plan = plan(from: context, today: today, products: CustomSubstanceStore.shared.productMeds)
-        guard !plan.isEmpty else { return }
+        guard !plan.isEmpty else { return true }
         apply(plan, in: context, today: today)
         try? context.save()
+        return true
     }
 
     /// Whether ``reconcile(in:now:)`` would write anything, decided on
@@ -41,6 +49,195 @@ enum RoutineOccurrenceService {
         let context = ModelContext(container)
         let today = Calendar.current.journalDay(for: now)
         return !plan(from: context, today: today, products: MedSchedule.productMeds()).isEmpty
+    }
+
+    /// Re-anchors persisted ``RoutineOccurrence/dueDay`` values onto midnight of
+    /// each occurrence's logical calendar date in `toZone`, so traveling across
+    /// time zones neither expires today's occurrences as `missed` (flying West)
+    /// nor leaves orphans behind and duplicates pending rows (flying East).
+    ///
+    /// Rows with a ``RoutineOccurrence/dueDayKey`` re-anchor directly from that
+    /// logical date, keeping mixed-zone and exact 24-hour date-line transitions
+    /// unambiguous. Legacy rows without a key fall back to checking midnight in
+    /// `fromZone` and stamp `dueDayKey` as they migrate.
+    ///
+    /// Collisions — for instance a row synced from another device already in
+    /// `toZone` alongside a row re-anchored from `fromZone` onto the same
+    /// `(med, slot, day)` — collapse into one survivor by state precedence
+    /// (`.skipped` > `.logged` > `.pending` > `.missed`).
+    ///
+    /// Propagates fetch and save failures so callers never advance their stored
+    /// time-zone marker past an unpersisted migration.
+    @discardableResult
+    static func reanchorDueDays(
+        from fromZone: TimeZone,
+        to toZone: TimeZone,
+        in context: ModelContext,
+        save: (ModelContext) throws -> Void = { try $0.save() },
+    ) throws -> Int {
+        guard fromZone.identifier != toZone.identifier else { return 0 }
+        // Isolate into a dedicated context when `context` already carries unrelated
+        // pending edits, so a failed save never rolls back user changes outside this
+        // migration.
+        let targetContext: ModelContext
+        if context.hasChanges {
+            let scratch = ModelContext(context.container)
+            scratch.autosaveEnabled = false
+            targetContext = scratch
+        } else {
+            targetContext = context
+        }
+        let rows = try targetContext.fetch(FetchDescriptor<RoutineOccurrence>())
+        guard !rows.isEmpty else { return 0 }
+
+        var fromCalendar = Calendar(identifier: .gregorian)
+        fromCalendar.timeZone = fromZone
+
+        var changed = 0
+        for row in rows where row.dueDay != .distantPast {
+            if let key = row.dueDayKey, !key.isEmpty {
+                guard let target = RoutineOccurrence.localMidnight(forDayKey: key, in: toZone) else { continue }
+                if row.syncDueDay == nil {
+                    row.syncDueDay = row.dueDay
+                }
+                if target != row.dueDay {
+                    row.dueDay = target
+                    changed += 1
+                }
+            } else {
+                guard fromCalendar.startOfDay(for: row.dueDay) == row.dueDay else { continue }
+                let key = RoutineOccurrence.dayKey(for: row.dueDay, in: fromZone)
+                let target = RoutineOccurrence.localMidnight(forDayKey: key, in: toZone)
+                    ?? reanchoredDueDay(row.dueDay, from: fromZone, to: toZone)
+                if row.syncDueDay == nil {
+                    row.syncDueDay = row.dueDay
+                }
+                row.dueDayKey = key
+                if target != row.dueDay {
+                    row.dueDay = target
+                }
+                changed += 1
+            }
+        }
+
+        changed += collapseDuplicates(rows, in: targetContext)
+
+        if changed > 0 {
+            do {
+                try save(targetContext)
+            } catch {
+                // Restore original in-memory state so a subsequent retry still
+                // detects the unpersisted migration instead of seeing `changed == 0`.
+                targetContext.rollback()
+                throw error
+            }
+        }
+        return changed
+    }
+
+    /// Collapses duplicate occurrences sharing the same `(routine, med, route,
+    /// slot, dueDay)` — for example when two devices in different time zones
+    /// independently materialized the same logical day before syncing — keeping
+    /// the highest-precedence survivor (`.skipped` > `.logged` > `.pending` > `.missed`).
+    @discardableResult
+    static func collapseDuplicates(in context: ModelContext) -> Int {
+        let rows = (try? context.fetch(FetchDescriptor<RoutineOccurrence>())) ?? []
+        guard rows.count > 1 else { return 0 }
+        let removed = collapseDuplicates(rows, in: context)
+        if removed > 0 {
+            try? context.save()
+        }
+        return removed
+    }
+
+    private static func collapseDuplicates(_ rows: [RoutineOccurrence], in context: ModelContext) -> Int {
+        struct BucketKey: Hashable {
+            let routineName: String
+            let routeRaw: String
+            let slotMinutes: Int?
+            let daySeconds: Int64
+        }
+        var groups: [BucketKey: [RoutineOccurrence]] = [:]
+        for row in rows {
+            let key = BucketKey(
+                routineName: row.routineName,
+                routeRaw: row.routeRaw,
+                slotMinutes: row.slotMinutes,
+                daySeconds: Int64(row.dueDay.timeIntervalSince1970.rounded()),
+            )
+            groups[key, default: []].append(row)
+        }
+
+        var removed = 0
+        for bucket in groups.values where bucket.count > 1 {
+            var survivors: [RoutineOccurrence] = []
+            for candidate in bucket {
+                if let matchIndex = survivors.firstIndex(where: { existing in
+                    MedSchedule.identityMatches(
+                        keyA: existing.substanceUID, nameA: existing.substance,
+                        keyB: candidate.substanceUID, nameB: candidate.substance,
+                    )
+                }) {
+                    let existing = survivors[matchIndex]
+                    let (winner, loser) = preferredOccurrence(existing, candidate)
+                    if (winner.substanceUID?.isEmpty ?? true), let uid = loser.substanceUID, !uid.isEmpty {
+                        winner.substanceUID = uid
+                    }
+                    if (winner.dueDayKey?.isEmpty ?? true), let key = loser.dueDayKey, !key.isEmpty {
+                        winner.dueDayKey = key
+                    }
+                    survivors[matchIndex] = winner
+                    context.delete(loser)
+                    removed += 1
+                } else {
+                    survivors.append(candidate)
+                }
+            }
+        }
+        return removed
+    }
+
+    /// Re-anchors one `dueDay` instant from `fromZone`'s calendar date onto
+    /// midnight of the same `(year, month, day)` in `toZone`.
+    nonisolated static func reanchoredDueDay(_ dueDay: Date, from fromZone: TimeZone, to toZone: TimeZone) -> Date {
+        guard fromZone.identifier != toZone.identifier else { return dueDay }
+        var fromCalendar = Calendar(identifier: .gregorian)
+        fromCalendar.timeZone = fromZone
+        var toCalendar = Calendar(identifier: .gregorian)
+        toCalendar.timeZone = toZone
+        let parts = fromCalendar.dateComponents([.year, .month, .day], from: dueDay)
+        return toCalendar.date(from: parts).map(toCalendar.startOfDay(for:)) ?? dueDay
+    }
+
+    private static func preferredOccurrence(
+        _ first: RoutineOccurrence,
+        _ second: RoutineOccurrence,
+    ) -> (winner: RoutineOccurrence, loser: RoutineOccurrence) {
+        let firstRank = statePrecedence(first.state)
+        let secondRank = statePrecedence(second.state)
+        if firstRank != secondRank {
+            return firstRank > secondRank ? (first, second) : (second, first)
+        }
+        if (first.satisfyingEntryID != nil) != (second.satisfyingEntryID != nil) {
+            return first.satisfyingEntryID != nil ? (first, second) : (second, first)
+        }
+        let firstHasUID = !(first.substanceUID?.isEmpty ?? true)
+        let secondHasUID = !(second.substanceUID?.isEmpty ?? true)
+        if firstHasUID != secondHasUID {
+            return firstHasUID ? (first, second) : (second, first)
+        }
+        // Deterministic cross-device tie-breaker so peers merging the same pair
+        // always keep the identical survivor instead of deleting each other's row.
+        return first.syncID.uuidString < second.syncID.uuidString ? (first, second) : (second, first)
+    }
+
+    private static func statePrecedence(_ state: RoutineOccurrence.State) -> Int {
+        switch state {
+        case .skipped: 3
+        case .logged: 2
+        case .pending: 1
+        case .missed: 0
+        }
     }
 
     // MARK: - Snapshots
@@ -476,6 +673,21 @@ enum RoutineOccurrenceService {
                 occurrence.substanceUID = substanceUID
             }
         }
+        // Guard against an exact 24-hour date-line crossing (e.g. Pago Pago Oct 12
+        // midnight == Apia Oct 13 midnight UTC) where a re-anchored earlier day still
+        // holds the same `syncDueDay` instant: bump `syncGeneration` so both logical
+        // days keep distinct Sync IDs.
+        let anchorTarget: Date? = today
+        let collidingIDs: Set<UUID> = if !plan.inserts.isEmpty {
+            Set(
+                ((try? context.fetch(FetchDescriptor<RoutineOccurrence>(
+                    predicate: #Predicate { $0.syncDueDay == anchorTarget },
+                ))) ?? []).map(\.syncID),
+            )
+        } else {
+            []
+        }
+        var usedSyncIDs = collidingIDs
         for new in plan.inserts {
             let occurrence = RoutineOccurrence(
                 substance: new.substance,
@@ -484,6 +696,10 @@ enum RoutineOccurrenceService {
                 dueDay: today,
                 slotMinutes: new.slotMinutes,
             )
+            while usedSyncIDs.contains(occurrence.syncID) {
+                occurrence.syncGeneration += 1
+            }
+            usedSyncIDs.insert(occurrence.syncID)
             occurrence.state = new.state
             occurrence.satisfyingEntryID = new.satisfyingEntryID
             context.insert(occurrence)

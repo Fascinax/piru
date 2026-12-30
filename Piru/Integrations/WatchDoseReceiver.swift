@@ -35,6 +35,9 @@ enum WatchDoseReceiver {
         /// either: a skip is sticky, so the dose would tick another of the med's
         /// slots, or none.
         case slotSkipped
+        /// Time-zone re-anchoring failed; caller should hold and retry instead
+        /// of risking a duplicate log against un-migrated occurrences.
+        case deferred
         case staleJournal
     }
 
@@ -113,6 +116,7 @@ enum WatchDoseReceiver {
         _ payload: WatchDosePayload, item: DailyDoseItem, slotMinutes: Int?, in context: ModelContext,
     ) -> Outcome {
         let zone = payload.timeZoneIdentifier
+        guard RoutineOccurrenceService.reconcile(in: context) else { return .deferred }
         switch occurrence(of: item, slotMinutes: slotMinutes, at: payload.timestamp, loggedIn: zone, in: context)?.state {
         case .logged: return .slotTaken
         case .skipped: return .slotSkipped
@@ -183,6 +187,8 @@ enum WatchDoseReceiver {
         case removed(UUID)
         /// No dose ticks that slot any more — nothing to remove.
         case nothingToRemove
+        /// Time-zone re-anchoring failed; caller should hold and retry in order.
+        case deferred
         case staleJournal
     }
 
@@ -194,6 +200,9 @@ enum WatchDoseReceiver {
     @discardableResult
     static func untake(_ untake: WatchMedUntake, in context: ModelContext, journalGeneration: Int = 0) -> UntakeOutcome {
         guard JournalResetGeneration.accepts(untake, generation: journalGeneration) else { return .staleJournal }
+        if untake.entryID == nil, !RoutineOccurrenceService.reconcile(in: context) {
+            return .deferred
+        }
         guard let entry = entry(untakenBy: untake, in: context) else { return .nothingToRemove }
         let id = entry.id
         SessionEditingService.shared.delete(entry, in: context)

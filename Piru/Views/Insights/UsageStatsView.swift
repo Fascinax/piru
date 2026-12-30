@@ -106,6 +106,7 @@ struct UsageStatsView: View {
     private var refreshToken: Int {
         var hasher = Hasher()
         hasher.combine(DoseLogService.shared.shownRevision)
+        hasher.combine(TimeZoneMonitor.shared.revision)
         hasher.combine(ColorsFingerprint.make(substanceColors))
         hasher.combine(range)
         hasher.combine(selectedSubstances.sorted().joined(separator: "\u{1}"))

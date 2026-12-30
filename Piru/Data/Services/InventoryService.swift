@@ -316,11 +316,17 @@ enum InventoryMath {
            let lead = product.components?.first {
             if product.isLiquidCombination {
                 let ml = dose.volumeML ?? (lead.amountPerUnit > 0 ? dose.amount / lead.amountPerUnit : 0)
-                return DoseSnapshot(amount: ml, unit: CombinationComponent.volumeUnitWord, timestamp: dose.timestamp, volumeML: ml)
+                return DoseSnapshot(
+                    amount: ml, unit: CombinationComponent.volumeUnitWord,
+                    timestamp: dose.timestamp, volumeML: ml, timeZoneIdentifier: dose.timeZoneIdentifier,
+                )
             }
             if lead.amountPerUnit > 0 {
                 let qty = dose.amount / lead.amountPerUnit
-                return DoseSnapshot(amount: qty, unit: product.unit, timestamp: dose.timestamp, volumeML: dose.volumeML)
+                return DoseSnapshot(
+                    amount: qty, unit: product.unit,
+                    timestamp: dose.timestamp, volumeML: dose.volumeML, timeZoneIdentifier: dose.timeZoneIdentifier,
+                )
             }
         }
         return DoseSnapshot(
@@ -329,6 +335,7 @@ enum InventoryMath {
             timestamp: dose.timestamp,
             volumeML: dose.volumeML,
             penStrengthsMG: Self.penStrengths(for: dose.productName ?? item.productName),
+            timeZoneIdentifier: dose.timeZoneIdentifier,
         )
     }
 
@@ -570,6 +577,7 @@ enum InventoryMath {
         let timestamp: Date
         let volumeML: Double?
         let penStrengthsMG: [Double]
+        let timeZoneIdentifier: String?
 
         nonisolated init(
             amount: Double,
@@ -577,12 +585,14 @@ enum InventoryMath {
             timestamp: Date,
             volumeML: Double? = nil,
             penStrengthsMG: [Double] = [],
+            timeZoneIdentifier: String? = nil,
         ) {
             self.amount = amount
             self.unit = unit
             self.timestamp = timestamp
             self.volumeML = volumeML
             self.penStrengthsMG = penStrengthsMG
+            self.timeZoneIdentifier = timeZoneIdentifier
         }
     }
 
@@ -717,7 +727,9 @@ enum InventoryMath {
         guard let weekAgo = calendar.date(byAdding: .day, value: -7, to: now) else { return nil }
         let recent = consumption(for: item, in: ctx, since: weekAgo).filter { $0.timestamp >= weekAgo && $0.timestamp <= now }
         let boundaryHour = Calendar.sessionDayBoundaryHour
-        let daysWithADose = Set(recent.map { calendar.journalDay(for: $0.timestamp, boundaryHour: boundaryHour) }).count
+        let daysWithADose = Set(recent.map {
+            calendar.journalDay(for: $0.timestamp, loggedIn: $0.timeZoneIdentifier, boundaryHour: boundaryHour)
+        }).count
         guard daysWithADose >= 5 else { return nil }
         let aliases = unitAliases(for: item.substance)
         let consumed = recent.reduce(0.0) { sum, dose in

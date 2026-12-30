@@ -167,13 +167,41 @@ final class AdherenceModel {
     var undoNotice: AdherenceUndoNotice?
 
     var calendar: Calendar { .current }
+    @ObservationIgnored private var anchoredTimeZoneID: String
 
-    init(now: Date = .now) {
-        let cal = Calendar.current
-        let today = cal.journalDay(for: now)
+    init(now: Date = .now, calendar: Calendar = .current) {
+        anchoredTimeZoneID = calendar.timeZone.identifier
+        let today = calendar.journalDay(for: now)
         selectedDay = today
         weekAnchor = today
-        displayedMonth = Self.startOfMonth(for: today, calendar: cal)
+        displayedMonth = Self.startOfMonth(for: today, calendar: calendar)
+    }
+
+    /// Re-anchors `selectedDay`, `weekAnchor` and `displayedMonth` when the
+    /// active calendar's time zone changed, preserving the selected calendar
+    /// date (clamped to `today` in the new zone) so exact-day lookups keep
+    /// matching `DoseEntry.journalDay(in:calendar)`.
+    func reanchorIfNeeded(to targetCalendar: Calendar? = nil, now: Date = .now) {
+        let cal = targetCalendar ?? calendar
+        let targetID = cal.timeZone.identifier
+        guard anchoredTimeZoneID != targetID else { return }
+        if let fromZone = TimeZone(identifier: anchoredTimeZoneID) {
+            let today = cal.journalDay(for: now)
+            selectedDay = min(
+                RoutineOccurrenceService.reanchoredDueDay(selectedDay, from: fromZone, to: cal.timeZone),
+                today,
+            )
+            weekAnchor = min(
+                RoutineOccurrenceService.reanchoredDueDay(weekAnchor, from: fromZone, to: cal.timeZone),
+                today,
+            )
+            let anchoredMonth = RoutineOccurrenceService.reanchoredDueDay(displayedMonth, from: fromZone, to: cal.timeZone)
+            displayedMonth = min(
+                Self.startOfMonth(for: anchoredMonth, calendar: cal),
+                Self.startOfMonth(for: today, calendar: cal),
+            )
+        }
+        anchoredTimeZoneID = targetID
     }
 
     /// Selects `day` (clamped to `today`), syncing the week strip and displayed month.
@@ -215,6 +243,7 @@ final class AdherenceModel {
     /// Recomputes the displayed month, visible week strip, and selected day's
     /// live checklist using the model's current picker state.
     func recompute(entries: [DoseEntry], dailyItems: [DailyDoseItem], occurrences: [RoutineOccurrence]) {
+        reanchorIfNeeded()
         recompute(
             entries: entries,
             dailyItems: dailyItems,
@@ -233,6 +262,7 @@ final class AdherenceModel {
         var hasher = Hasher()
         hasher.combine(DoseLogService.shared.shownRevision)
         hasher.combine(Calendar.sessionDayBoundaryHour)
+        hasher.combine(TimeZoneMonitor.shared.revision)
         for item in dailyItems {
             hasher.combine(item.substance)
             hasher.combine(item.substanceUID)

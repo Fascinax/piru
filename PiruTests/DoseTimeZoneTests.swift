@@ -372,4 +372,484 @@ struct DoseTimeZoneTests {
         #expect(morningOpen.isEmpty)
         #expect(eveningOpen.count == 1)
     }
+
+    // MARK: - Re-anchoring routine occurrences across time zone changes
+
+    private func makeContainer() throws -> ModelContainer {
+        try ModelContainer(
+            for: Schema(PiruSchema.models),
+            configurations: ModelConfiguration(isStoredInMemoryOnly: true, cloudKitDatabase: .none),
+        )
+    }
+
+    @Test
+    func `Re-anchoring keeps today's occurrence on the same calendar date when flying West or East`() throws {
+        let paris = try #require(TimeZone(identifier: Self.paris))
+        let tokyo = try #require(TimeZone(identifier: Self.tokyo))
+
+        // Flying West (Tokyo -> Paris): midnight in Tokyo is 7 hours earlier than midnight in Paris.
+        let westContainer = try makeContainer()
+        let westContext = westContainer.mainContext
+        let tokyoRow = RoutineOccurrence(
+            substance: "Testine", route: .oral,
+            dueDay: dayKey(12, in: Self.tokyo), dueDayKey: "2026-10-12", slotMinutes: 8 * 60,
+        )
+        // Legacy pre-migration row without `dueDayKey` also re-anchors and stamps its key.
+        let legacyRow = RoutineOccurrence(
+            substance: "LegacyMed", route: .oral,
+            dueDay: dayKey(12, in: Self.tokyo), slotMinutes: 9 * 60,
+        )
+        legacyRow.dueDayKey = nil
+        westContext.insert(tokyoRow)
+        westContext.insert(legacyRow)
+        try westContext.save()
+
+        let westChanged = try RoutineOccurrenceService.reanchorDueDays(from: tokyo, to: paris, in: westContext)
+        #expect(westChanged == 2)
+        #expect(tokyoRow.dueDay == dayKey(12, in: Self.paris))
+        #expect(tokyoRow.dueDayKey == "2026-10-12")
+        #expect(tokyoRow.state == .pending)
+        #expect(legacyRow.dueDay == dayKey(12, in: Self.paris))
+        #expect(legacyRow.dueDayKey == "2026-10-12")
+
+        // Flying East (Paris -> Tokyo): midnight in Paris is 7 hours later than midnight in Tokyo.
+        let eastContainer = try makeContainer()
+        let eastContext = eastContainer.mainContext
+        let parisRow = RoutineOccurrence(
+            substance: "Testine", route: .oral,
+            dueDay: dayKey(12, in: Self.paris), dueDayKey: "2026-10-12", slotMinutes: 8 * 60,
+        )
+        eastContext.insert(parisRow)
+        try eastContext.save()
+
+        let eastChanged = try RoutineOccurrenceService.reanchorDueDays(from: paris, to: tokyo, in: eastContext)
+        #expect(eastChanged == 1)
+        #expect(parisRow.dueDay == dayKey(12, in: Self.tokyo))
+    }
+
+    @Test
+    func `Re-anchoring handles a 24-hour international date line jump with mixed-zone rows`() throws {
+        let pagoPago = try #require(TimeZone(identifier: "Pacific/Pago_Pago"))
+        let apia = try #require(TimeZone(identifier: "Pacific/Apia"))
+
+        let container = try makeContainer()
+        let context = container.mainContext
+
+        // Source row created in Pago Pago for Oct 12 (UTC-11).
+        let sourceRow = RoutineOccurrence(
+            substance: "Testine", route: .oral,
+            dueDay: dayKey(12, in: "Pacific/Pago_Pago"), dueDayKey: "2026-10-12", slotMinutes: 8 * 60,
+        )
+        // Destination row ALREADY anchored in Apia for Oct 12 (UTC+13) — whose instant is
+        // also Oct 11 midnight in Pago Pago. It must stay Oct 12 in Apia, never shift to Oct 11.
+        let destinationRow = RoutineOccurrence(
+            substance: "OtherMed", route: .oral,
+            dueDay: dayKey(12, in: "Pacific/Apia"), dueDayKey: "2026-10-12", slotMinutes: 8 * 60,
+        )
+        context.insert(sourceRow)
+        context.insert(destinationRow)
+        try context.save()
+
+        let changed = try RoutineOccurrenceService.reanchorDueDays(from: pagoPago, to: apia, in: context)
+        #expect(changed == 1)
+        #expect(sourceRow.dueDay == dayKey(12, in: "Pacific/Apia"))
+        #expect(destinationRow.dueDay == dayKey(12, in: "Pacific/Apia"))
+    }
+
+    @Test
+    func `Re-anchoring leaves rows already in destination zone intact and merges collisions by state precedence`() throws {
+        let paris = try #require(TimeZone(identifier: Self.paris))
+        let tokyo = try #require(TimeZone(identifier: Self.tokyo))
+
+        let container = try makeContainer()
+        let context = container.mainContext
+        let entryID = UUID()
+
+        // Row already anchored in Tokyo (e.g. synced from another device), marked logged.
+        let syncedTokyo = RoutineOccurrence(
+            substance: "Testine", route: .oral,
+            dueDay: dayKey(12, in: Self.tokyo), dueDayKey: "2026-10-12", slotMinutes: 8 * 60,
+        )
+        syncedTokyo.state = .logged
+        syncedTokyo.satisfyingEntryID = entryID
+
+        // Row from Paris for the same day/slot, still pending — collides once re-anchored.
+        let parisPending = RoutineOccurrence(
+            substance: "Testine", substanceUID: "psid-testine", route: .oral,
+            dueDay: dayKey(12, in: Self.paris), dueDayKey: "2026-10-12", slotMinutes: 8 * 60,
+        )
+        parisPending.state = .pending
+
+        // Separate skipped vs logged collision on evening slot: skipped must win.
+        let tokyoLogged = RoutineOccurrence(
+            substance: "Testine", route: .oral,
+            dueDay: dayKey(12, in: Self.tokyo), dueDayKey: "2026-10-12", slotMinutes: 20 * 60,
+        )
+        tokyoLogged.state = .logged
+        let parisSkipped = RoutineOccurrence(
+            substance: "Testine", route: .oral,
+            dueDay: dayKey(12, in: Self.paris), dueDayKey: "2026-10-12", slotMinutes: 20 * 60,
+        )
+        parisSkipped.state = .skipped
+
+        context.insert(syncedTokyo)
+        context.insert(parisPending)
+        context.insert(tokyoLogged)
+        context.insert(parisSkipped)
+        try context.save()
+
+        let changed = try RoutineOccurrenceService.reanchorDueDays(from: paris, to: tokyo, in: context)
+        #expect(changed >= 2)
+
+        let remaining = try context.fetch(FetchDescriptor<RoutineOccurrence>())
+        #expect(remaining.count == 2)
+        let morning = try #require(remaining.first { $0.slotMinutes == 8 * 60 })
+        #expect(morning.dueDay == dayKey(12, in: Self.tokyo))
+        #expect(morning.state == .logged)
+        #expect(morning.satisfyingEntryID == entryID)
+        #expect(morning.substanceUID == "psid-testine")
+
+        let evening = try #require(remaining.first { $0.slotMinutes == 20 * 60 })
+        #expect(evening.dueDay == dayKey(12, in: Self.tokyo))
+        #expect(evening.state == .skipped)
+    }
+
+    @Test
+    func `RoutineOccurrence keeps a stable Sync identity and wire payload across time zones`() throws {
+        let paris = try #require(TimeZone(identifier: Self.paris))
+        let tokyo = try #require(TimeZone(identifier: Self.tokyo))
+
+        let container = try makeContainer()
+        let context = container.mainContext
+        let row = RoutineOccurrence(
+            routineName: "Morning", substance: "Testine", route: .oral,
+            dueDay: dayKey(12, in: Self.paris), dueDayKey: "2026-10-12", slotMinutes: 8 * 60,
+        )
+        row.state = .skipped
+        context.insert(row)
+        try context.save()
+
+        let beforeID = row.syncID
+        let beforeValues = row.syncValues
+
+        _ = try RoutineOccurrenceService.reanchorDueDays(from: paris, to: tokyo, in: context)
+        #expect(row.dueDay == dayKey(12, in: Self.tokyo))
+        #expect(row.syncID == beforeID)
+        #expect(row.syncValues == beforeValues)
+
+        // Materializing from the synced wire values reproduces the same identity on any device,
+        // keeps the original Paris midnight on the wire so a stationary `v1.19-b105` peer in Paris
+        // still matches `$0.dueDay == today`, and matches `v1.19-b105`'s timestamp-based `syncID`.
+        let recreated = try #require(RoutineOccurrence.makeForSync(id: beforeID, values: beforeValues))
+        #expect(recreated.syncID == beforeID)
+        #expect(recreated.dueDayKey == "2026-10-12")
+        let wireDueDay = try #require(beforeValues["dueDay"]?.dateValue)
+        #expect(wireDueDay == dayKey(12, in: Self.paris))
+        let shippedID = SyncDeterministicID.uuid(
+            type: RoutineOccurrence.syncType,
+            key: "Morning\u{1F}testine\u{1F}oral\u{1F}\(Int64(wireDueDay.timeIntervalSince1970.rounded()))\u{1F}480",
+            generation: 0,
+        )
+        #expect(beforeID == shippedID)
+
+        // Legacy peer records without `dueDayKey` keep their nil key and timestamp-based `syncID`.
+        let legacy = RoutineOccurrence(
+            routineName: "Morning", substance: "Testine", route: .oral,
+            dueDay: dayKey(12, in: Self.paris), slotMinutes: 8 * 60,
+        )
+        legacy.dueDayKey = nil
+        let legacyID = legacy.syncID
+        let legacyRecreated = try #require(RoutineOccurrence.makeForSync(id: legacyID, values: legacy.syncValues))
+        #expect(legacyRecreated.dueDayKey == nil)
+        #expect(legacyRecreated.syncID == legacyID)
+
+        // Two devices in Paris and Tokyo independently creating Oct 12 collapse after sync merge.
+        let mergeContainer = try makeContainer()
+        let mergeContext = mergeContainer.mainContext
+        let fromParis = RoutineOccurrence(
+            substance: "Testine", route: .oral,
+            dueDay: dayKey(12, in: Self.tokyo), dueDayKey: "2026-10-12",
+            syncDueDay: dayKey(12, in: Self.paris), slotMinutes: 8 * 60,
+        )
+        fromParis.state = .skipped
+        let fromTokyo = RoutineOccurrence(
+            substance: "Testine", route: .oral,
+            dueDay: dayKey(12, in: Self.tokyo), dueDayKey: "2026-10-12",
+            syncDueDay: dayKey(12, in: Self.tokyo), slotMinutes: 8 * 60,
+        )
+        fromTokyo.state = .pending
+        mergeContext.insert(fromParis)
+        mergeContext.insert(fromTokyo)
+        try mergeContext.save()
+
+        #expect(RoutineOccurrenceService.collapseDuplicates(in: mergeContext) == 1)
+        let merged = try mergeContext.fetch(FetchDescriptor<RoutineOccurrence>())
+        #expect(merged.count == 1)
+        #expect(merged.first?.state == .skipped)
+
+        // Equal-precedence tie-breaker is deterministic across reversed insertion orders.
+        func tieWinnerSyncID(parisFirst: Bool) throws -> UUID {
+            let c = try makeContainer()
+            let ctx = c.mainContext
+            let a = RoutineOccurrence(
+                substance: "Testine", route: .oral,
+                dueDay: dayKey(12, in: Self.tokyo), dueDayKey: "2026-10-12",
+                syncDueDay: dayKey(12, in: Self.paris), slotMinutes: 8 * 60,
+            )
+            a.state = .skipped
+            let b = RoutineOccurrence(
+                substance: "Testine", route: .oral,
+                dueDay: dayKey(12, in: Self.tokyo), dueDayKey: "2026-10-12",
+                syncDueDay: dayKey(12, in: Self.tokyo), slotMinutes: 8 * 60,
+            )
+            b.state = .skipped
+            for row in parisFirst ? [a, b] : [b, a] {
+                ctx.insert(row)
+            }
+            try ctx.save()
+            #expect(RoutineOccurrenceService.collapseDuplicates(in: ctx) == 1)
+            return try #require(ctx.fetch(FetchDescriptor<RoutineOccurrence>()).first?.syncID)
+        }
+        #expect(try tieWinnerSyncID(parisFirst: true) == tieWinnerSyncID(parisFirst: false))
+    }
+
+    @Test
+    func `TimeZoneMonitor tracks per-profile zones and preserves marker on failed re-anchor`() throws {
+        let suiteName = "piru.test.tz.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        defer { UserDefaults().removePersistentDomain(forName: suiteName) }
+
+        let ownerID = ProfileRegistry.ownerID()
+        let secondProfileID = UUID()
+
+        let ownerContainer = try makeContainer()
+        let ownerRow = RoutineOccurrence(
+            substance: "Testine", route: .oral,
+            dueDay: dayKey(12, in: Self.paris), dueDayKey: "2026-10-12", slotMinutes: 8 * 60,
+        )
+        ownerContainer.mainContext.insert(ownerRow)
+        try ownerContainer.mainContext.save()
+
+        let secondContainer = try makeContainer()
+        let secondRow = RoutineOccurrence(
+            substance: "Testine", route: .oral,
+            dueDay: dayKey(12, in: Self.paris), dueDayKey: "2026-10-12", slotMinutes: 8 * 60,
+        )
+        secondContainer.mainContext.insert(secondRow)
+        try secondContainer.mainContext.save()
+
+        let monitor = TimeZoneMonitor(defaults: defaults, initialZoneID: Self.paris)
+
+        // First call seeds both profiles in Paris without bumping revision.
+        #expect(monitor.reconcileIfNeeded(container: ownerContainer, profileID: ownerID, currentZoneID: Self.paris) == .unchanged)
+        #expect(monitor.reconcileIfNeeded(container: secondContainer, profileID: secondProfileID, currentZoneID: Self.paris) == .unchanged)
+        #expect(monitor.revision == 0)
+
+        // A post-mutation save failure rolls back in-memory mutations, returns `.failed`,
+        // and preserves the store marker so the next retry still re-anchors and saves.
+        struct TransientError: Error {}
+        let failed = monitor.reconcileIfNeeded(
+            container: ownerContainer, profileID: ownerID, currentZoneID: Self.tokyo,
+            reanchor: { from, to, context in
+                try RoutineOccurrenceService.reanchorDueDays(
+                    from: from, to: to, in: context,
+                    save: { _ in throw TransientError() },
+                )
+            },
+        )
+        #expect(failed == .failed)
+        #expect(ownerRow.dueDay == dayKey(12, in: Self.paris))
+
+        // Next pass retries and completes the owner's re-anchoring cleanly.
+        #expect(monitor.reconcileIfNeeded(container: ownerContainer, profileID: ownerID, currentZoneID: Self.tokyo) == .updated)
+        #expect(monitor.currentIdentifier == Self.tokyo)
+        #expect(ownerRow.dueDay == dayKey(12, in: Self.tokyo))
+
+        // Repeated check in Tokyo is a no-op for the owner store.
+        let settledRevision = monitor.revision
+        #expect(monitor.reconcileIfNeeded(container: ownerContainer, profileID: ownerID, currentZoneID: Self.tokyo) == .unchanged)
+        #expect(monitor.revision == settledRevision)
+
+        // Second profile kept its own Paris marker and re-anchors independently when reconciled.
+        #expect(monitor.reconcileIfNeeded(container: secondContainer, profileID: secondProfileID, currentZoneID: Self.tokyo) == .updated)
+        #expect(secondRow.dueDay == dayKey(12, in: Self.tokyo))
+        #expect(monitor.revision == settledRevision + 1)
+
+        // Unseeded profile inheriting `systemZoneKey` preserves the pre-transition marker on failure.
+        let freshSuite = "piru.test.tz.unseeded.\(UUID().uuidString)"
+        let freshDefaults = try #require(UserDefaults(suiteName: freshSuite))
+        defer { UserDefaults().removePersistentDomain(forName: freshSuite) }
+        freshDefaults.set(Self.paris, forKey: TimeZoneMonitor.systemZoneKey)
+        let thirdProfileID = UUID()
+        let thirdContainer = try makeContainer()
+        let thirdRow = RoutineOccurrence(
+            substance: "Testine", route: .oral,
+            dueDay: dayKey(12, in: Self.paris), dueDayKey: "2026-10-12", slotMinutes: 8 * 60,
+        )
+        thirdContainer.mainContext.insert(thirdRow)
+        try thirdContainer.mainContext.save()
+
+        let freshMonitor = TimeZoneMonitor(defaults: freshDefaults, initialZoneID: Self.paris)
+        let firstAttempt = freshMonitor.reconcileIfNeeded(
+            container: thirdContainer, profileID: thirdProfileID, currentZoneID: Self.tokyo,
+            reanchor: { _, _, _ in throw TransientError() },
+        )
+        #expect(firstAttempt == .failed)
+        #expect(thirdRow.dueDay == dayKey(12, in: Self.paris))
+        // Retry still sees the preserved Paris marker for `thirdProfileID` and succeeds.
+        #expect(freshMonitor.reconcileIfNeeded(container: thirdContainer, profileID: thirdProfileID, currentZoneID: Self.tokyo) == .updated)
+        #expect(thirdRow.dueDay == dayKey(12, in: Self.tokyo))
+    }
+
+    @Test
+    func `Failed re-anchor save isolates unrelated pending edits on mainContext`() throws {
+        let paris = try #require(TimeZone(identifier: Self.paris))
+        let tokyo = try #require(TimeZone(identifier: Self.tokyo))
+        let container = try makeContainer()
+        let context = container.mainContext
+
+        let row = RoutineOccurrence(
+            substance: "Testine", route: .oral,
+            dueDay: dayKey(12, in: Self.paris), dueDayKey: "2026-10-12", slotMinutes: 8 * 60,
+        )
+        context.insert(row)
+        try context.save()
+
+        // Unrelated unsaved edit on `mainContext` before migration runs.
+        let pendingDose = DoseEntry(substance: "Caffeine", amount: 80)
+        context.insert(pendingDose)
+        #expect(context.hasChanges)
+
+        struct SaveFailure: Error {}
+        #expect(throws: SaveFailure.self) {
+            _ = try RoutineOccurrenceService.reanchorDueDays(
+                from: paris, to: tokyo, in: context,
+                save: { _ in throw SaveFailure() },
+            )
+        }
+        // The unrelated unsaved dose is still pending on `mainContext`, untouched.
+        let doses = try context.fetch(FetchDescriptor<DoseEntry>())
+        #expect(doses.contains { $0.id == pendingDose.id })
+    }
+
+    @Test
+    func `AdherenceModel re-anchors its selected day and month across time zone shifts`() {
+        let tokyo = calendar(Self.tokyo)
+        let paris = calendar(Self.paris)
+        let oct12TokyoNoon = instant(day: 12, hour: 12, in: Self.tokyo)
+        let model = AdherenceModel(now: oct12TokyoNoon, calendar: tokyo)
+        #expect(model.selectedDay == dayKey(12, in: Self.tokyo))
+
+        model.reanchorIfNeeded(to: paris, now: instant(day: 12, hour: 12, in: Self.paris))
+        #expect(model.selectedDay == dayKey(12, in: Self.paris))
+        #expect(model.weekAnchor == dayKey(12, in: Self.paris))
+        #expect(model.displayedMonth == dayKey(1, in: Self.paris))
+    }
+
+    // MARK: - Analytics and summary engines honor dose timeZoneIdentifier
+
+    @Test
+    func `SummaryStats keeps a Paris evening dose on its Paris day when viewed in Tokyo`() {
+        let tokyo = calendar(Self.tokyo)
+        let sub = SummarySubstance(
+            name: "Testine", displayName: "Testine",
+            tint: P3Color(red: 0.5, green: 0.5, blue: 0.5), unit: "mg", currency: .milligrams,
+        )
+        // Two doses on Oct 12 Paris (08:00 and 22:00). In Tokyo, 22:00 Paris is 05:00 on Oct 13.
+        let doses = [
+            SummaryDose(
+                substanceIndex: 0, timestamp: instant(day: 12, hour: 8, in: Self.paris),
+                exposure: 10, kinetics: nil, timeZoneIdentifier: Self.paris,
+            ),
+            SummaryDose(
+                substanceIndex: 0, timestamp: instant(day: 12, hour: 22, in: Self.paris),
+                exposure: 15, kinetics: nil, timeZoneIdentifier: Self.paris,
+            ),
+        ]
+        // Window starts at 04:00 Tokyo on Oct 12 (start of Oct 12 journal day) through Oct 13 20:00 Tokyo.
+        let report = SummaryStats.report(
+            substances: [sub], doses: doses,
+            start: instant(day: 12, hour: 4, in: Self.tokyo), end: instant(day: 13, hour: 20, in: Self.tokyo),
+            journalStart: nil, calendar: tokyo, dayBoundaryHour: 4,
+        )
+        #expect(report.holidays.daysUsed == 1)
+        #expect(report.holidays.daysOff == 1)
+        #expect(report.exposure.first?.peakDay == 25)
+
+        // Even when the window opens on Oct 13 Tokyo, the Paris Oct 12 evening dose (whose UTC
+        // instant is 05:00 Oct 13 Tokyo) is still counted in `daysUsed` rather than dropped.
+        let lateWindow = SummaryStats.report(
+            substances: [sub], doses: [doses[1]],
+            start: instant(day: 13, hour: 4, in: Self.tokyo), end: instant(day: 13, hour: 20, in: Self.tokyo),
+            journalStart: doses[1].timestamp, calendar: tokyo, dayBoundaryHour: 4,
+        )
+        #expect(lateWindow.holidays.daysUsed == 1)
+        #expect(lateWindow.holidays.daysOff >= 0)
+    }
+
+    @Test
+    func `UsageAnalytics and UsageJournalIndex keep logged hours and ascending days across westward travel`() {
+        let tokyo = calendar(Self.tokyo)
+        let parisMorning = UsageEntrySnapshot(
+            substanceIndex: 0, categoryIndex: 0, routeIndex: 0, doseLevelIndex: nil,
+            timestamp: instant(day: 12, hour: 8, in: Self.paris),
+            timeZoneIdentifier: Self.paris,
+        )
+        let profile = UsageAnalytics.hourProfile([parisMorning], calendar: tokyo)
+        #expect(profile.all.total[8] == 1)
+        #expect(profile.all.total[15] == 0)
+
+        // Westward travel: Tokyo Oct 13 08:00 (Oct 12 23:00 UTC) followed 9h later by
+        // Honolulu Oct 12 22:00 (Oct 13 08:00 UTC) — later timestamp, earlier logged calendar day.
+        let honolulu = "Pacific/Honolulu"
+        let tokyoNext = UsageEntrySnapshot(
+            substanceIndex: 0, categoryIndex: 0, routeIndex: 0, doseLevelIndex: nil,
+            timestamp: instant(day: 13, hour: 8, in: Self.tokyo),
+            timeZoneIdentifier: Self.tokyo,
+        )
+        let honoluluPrev = UsageEntrySnapshot(
+            substanceIndex: 0, categoryIndex: 0, routeIndex: 0, doseLevelIndex: nil,
+            timestamp: instant(day: 12, hour: 22, in: honolulu),
+            timeZoneIdentifier: honolulu,
+        )
+        let ordered = [parisMorning, tokyoNext, honoluluPrev].sorted { $0.timestamp < $1.timestamp }
+        let bounds = UsageAnalytics.Bounds(
+            start: instant(day: 12, hour: 4, in: Self.tokyo),
+            end: instant(day: 13, hour: 23, in: Self.tokyo),
+            lengthDays: 2,
+            hasPreviousPeriod: false,
+        )
+        let index = UsageJournalIndex(
+            sorted: ordered, bounds: bounds, leftOut: [], calendar: tokyo, boundaryHour: 4,
+        )
+        // Paris morning (8:00, boundary 4:00) sits at clock 4.0.
+        #expect(index.entries.first?.clock == 4)
+        // `daysBySubstance` is strictly ascending and deduplicated (Oct 12 and Oct 13).
+        let substanceDays = index.daysBySubstance[0] ?? []
+        #expect(substanceDays == [0, 1])
+        // Non-contiguous day entries (Oct 12 -> Oct 13 -> Oct 12) collapse into 2 days, not 3.
+        let stack = UsageAnalytics.dayStack(index)
+        #expect(stack.counts[0] == 2)
+        // `today` remains anchored to the viewer's `bounds.end` day (Oct 13 = ordinal 1).
+        #expect(index.today == 1)
+
+        // Heatmap includes and marks an earlier-zone dose inside the active window as `inWindow`.
+        let parisLate = UsageEntrySnapshot(
+            substanceIndex: 0, categoryIndex: 0, routeIndex: 0, doseLevelIndex: nil,
+            timestamp: instant(day: 12, hour: 22, in: Self.paris),
+            timeZoneIdentifier: Self.paris,
+        )
+        let activeWindow = UsageAnalytics.Bounds(
+            start: instant(day: 13, hour: 4, in: Self.tokyo),
+            end: instant(day: 13, hour: 23, in: Self.tokyo),
+            lengthDays: 1,
+            hasPreviousPeriod: false,
+        )
+        let heatmap = UsageAnalytics.heatmap(
+            dayIndex: UsageAnalytics.groupByDay([parisLate], calendar: tokyo),
+            bounds: activeWindow, window: activeWindow, calendar: tokyo,
+        )
+        let parisDayStart = tokyo.journalDayStart(of: dayKey(12, in: Self.tokyo))
+        #expect(heatmap.cellByDate[parisDayStart]?.inWindow == true)
+    }
 }

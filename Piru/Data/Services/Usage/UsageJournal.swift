@@ -83,10 +83,9 @@ nonisolated struct UsageJournalIndex: Sendable {
     /// Substances by entry count, most first; ties by index.
     let ranking: [(substanceIndex: Int, count: Int)]
 
-    /// The last journal day of the range: today.
-    var today: Int {
-        dayCount - 1
-    }
+    /// The last journal day of the viewer's range (`bounds.end`), independent of
+    /// any ahead-of-viewer logged day that expanded ``dayCount``.
+    let today: Int
 
     /// The calendar date of journal day `day`.
     func date(ofDay day: Int) -> Date {
@@ -110,33 +109,52 @@ nonisolated struct UsageJournalIndex: Sendable {
         self.bounds = bounds
         self.calendar = calendar
         self.boundaryHour = boundaryHour
-        let firstDay = calendar.journalDay(for: bounds.start, boundaryHour: boundaryHour)
-        let lastDay = calendar.journalDay(for: bounds.end, boundaryHour: boundaryHour)
+        let inRange = all.filter { $0.timestamp >= bounds.start && $0.timestamp <= bounds.end }
+        let baseFirstDay = calendar.journalDay(for: bounds.start, boundaryHour: boundaryHour)
+        let baseLastDay = calendar.journalDay(for: bounds.end, boundaryHour: boundaryHour)
+        var resolvedDays: [Date] = []
+        resolvedDays.reserveCapacity(inRange.count)
+        var minDay = baseFirstDay
+        var maxDay = baseLastDay
+        for snapshot in inRange {
+            let day = calendar.journalDay(for: snapshot.timestamp, loggedIn: snapshot.timeZoneIdentifier, boundaryHour: boundaryHour)
+            resolvedDays.append(day)
+            if day < minDay { minDay = day }
+            if day > maxDay { maxDay = day }
+        }
+        let firstDay = minDay
+        let lastDay = maxDay
         self.firstDay = firstDay
-        dayCount = max(1, (calendar.dateComponents([.day], from: firstDay, to: lastDay).day ?? 0) + 1)
+        let totalDays = max(1, (calendar.dateComponents([.day], from: firstDay, to: lastDay).day ?? 0) + 1)
+        dayCount = totalDays
+        let todayOffset = calendar.dateComponents([.day], from: firstDay, to: baseLastDay).day ?? (totalDays - 1)
+        today = min(max(todayOffset, 0), totalDays - 1)
 
-        // A journal holds far fewer days than doses: each day's ordinal,
-        // start and weekday are worked out once.
-        var days: [Date: (ordinal: Int, start: Date, weekday: Int)] = [:]
+        // A journal holds far fewer days than doses: each day's ordinal and
+        // weekday are worked out once.
+        var days: [Date: (ordinal: Int, weekday: Int)] = [:]
         var counted: [Entry] = []
         var uncounted: [Entry] = []
-        for snapshot in all where snapshot.timestamp >= bounds.start && snapshot.timestamp <= bounds.end {
-            let day = calendar.journalDay(for: snapshot.timestamp, boundaryHour: boundaryHour)
-            let known: (ordinal: Int, start: Date, weekday: Int)
+        for (snapshot, day) in zip(inRange, resolvedDays) {
+            let known: (ordinal: Int, weekday: Int)
             if let cached = days[day] {
                 known = cached
             } else {
                 known = (
                     calendar.dateComponents([.day], from: firstDay, to: day).day ?? 0,
-                    calendar.journalDayStart(of: day, boundaryHour: boundaryHour),
                     calendar.component(.weekday, from: day),
                 )
                 days[day] = known
             }
+            let minutesSinceBoundary = max(
+                0,
+                calendar.journalMinutes(for: snapshot.timestamp, loggedIn: snapshot.timeZoneIdentifier, boundaryHour: boundaryHour)
+                    - boundaryHour * 60,
+            )
             let entry = Entry(
                 snapshot: snapshot,
                 day: min(max(known.ordinal, 0), dayCount - 1),
-                clock: max(0, snapshot.timestamp.timeIntervalSince(known.start) / 3_600),
+                clock: Double(minutesSinceBoundary) / 60,
                 weekday: known.weekday,
             )
             if leftOutCategories.contains(snapshot.categoryIndex) {
@@ -149,16 +167,14 @@ nonisolated struct UsageJournalIndex: Sendable {
         leftOut = uncounted
 
         var bySubstance: [Int: [Int]] = [:]
-        var daysBySubstance: [Int: [Int]] = [:]
+        var daySetsBySubstance: [Int: Set<Int>] = [:]
         for (position, entry) in counted.enumerated() {
             let substance = entry.snapshot.substanceIndex
             bySubstance[substance, default: []].append(position)
-            if daysBySubstance[substance]?.last != entry.day {
-                daysBySubstance[substance, default: []].append(entry.day)
-            }
+            daySetsBySubstance[substance, default: []].insert(entry.day)
         }
         self.bySubstance = bySubstance
-        self.daysBySubstance = daysBySubstance
+        daysBySubstance = daySetsBySubstance.mapValues { $0.sorted() }
         ranking = bySubstance
             .map { (substanceIndex: $0.key, count: $0.value.count) }
             .sorted { $0.count == $1.count ? $0.substanceIndex < $1.substanceIndex : $0.count > $1.count }

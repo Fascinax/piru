@@ -111,9 +111,11 @@ final class PhoneSyncCoordinator: NSObject {
             },
         )
         // The bound journal's meds, like the messages the watch sends (see `receive`).
-        manifest.medDays = ProfileScope.$pinned.withValue(journal ?? ProfileDirectory.shared.owner.id) {
-            QuickLogManifestBuilder.medDays(in: context, now: manifest.generatedAt, displayName: \.displayName)
+        let medDays = ProfileScope.$pinned.withValue(journal ?? ProfileDirectory.shared.owner.id) {
+            QuickLogManifestBuilder.medDaysIfReconciled(in: context, now: manifest.generatedAt, displayName: \.displayName)
         }
+        guard let medDays else { return }
+        manifest.medDays = medDays
         manifest.handledMedChange = WatchMedChange.last()
         manifest.journalGeneration = JournalResetGeneration.current()
         for index in manifest.items.indices {
@@ -171,7 +173,18 @@ final class PhoneSyncCoordinator: NSObject {
             && (StoreLaunchState.shared.sealedUntilUnlock || !UIApplication.shared.isProtectedDataAvailable)
         switch WatchJournalBinding.route(message, bound: journal, sealed: sealed) {
         case let .apply(stamped):
-            apply(stamped)
+            // Preserve strict FIFO ordering: if earlier messages are already held
+            // (e.g. a deferred take waiting on time-zone recovery), queue behind them
+            // and attempt draining the queue so a subsequent message never overtakes
+            // earlier ones or gets stranded once recovery succeeds.
+            if !WatchJournalBinding.heldFiles(for: journal).isEmpty {
+                WatchJournalBinding.hold(stamped, for: journal)
+                logHeld()
+                return
+            }
+            if !apply(stamped) {
+                WatchJournalBinding.hold(stamped, for: journal)
+            }
         case let .hold(owner):
             WatchJournalBinding.hold(message, for: owner)
             Logger.watchSync.notice("received watch \(message.kind, privacy: .public) → held for \(owner == journal ? "the unlock" : "its own journal", privacy: .public)")
@@ -194,25 +207,42 @@ final class PhoneSyncCoordinator: NSObject {
     /// Delete Everything emptied since it was held is refused.
     func logHeld() {
         guard let journal, !StoreLaunchState.shared.sealedUntilUnlock else { return }
-        for message in WatchJournalBinding.takeHeld(for: journal) {
+        let held = WatchJournalBinding.takeHeld(for: journal)
+        for (index, message) in held.enumerated() {
             switch WatchJournalBinding.route(message, bound: journal, sealed: false) {
-            case let .apply(stamped): apply(stamped)
-            case let .hold(owner): WatchJournalBinding.hold(message, for: owner)
-            case .refuse: refuse(message, sealed: false)
+            case let .apply(stamped):
+                if !apply(stamped) {
+                    // Stop replay at the first deferred message and re-hold it plus all
+                    // following messages in arrival order.
+                    for remaining in held[index...] {
+                        WatchJournalBinding.hold(remaining, for: journal)
+                    }
+                    return
+                }
+            case let .hold(owner):
+                WatchJournalBinding.hold(message, for: owner)
+            case .refuse:
+                refuse(message, sealed: false)
             }
         }
     }
 
     /// Apply `message` to the bound journal, under that journal's scope: its
-    /// reminders and store generation stay that profile's.
-    private func apply(_ message: WatchMessage) {
-        guard let context = container?.mainContext, let journal else { return }
+    /// reminders and store generation stay that profile's. Returns `false` when
+    /// time-zone reconciliation failed and the caller must hold the message.
+    @discardableResult
+    private func apply(_ message: WatchMessage) -> Bool {
+        guard let context = container?.mainContext, let journal else { return false }
         let generation = JournalResetGeneration.current()
         let outcome: Any = ProfileScope.$pinned.withValue(journal) {
             switch message {
             case let .dose(payload): WatchDoseReceiver.ingest(payload, in: context, journalGeneration: generation)
             case let .untake(untake): WatchDoseReceiver.untake(untake, in: context, journalGeneration: generation)
             }
+        }
+        if (outcome as? WatchDoseReceiver.Outcome) == .deferred
+            || (outcome as? WatchDoseReceiver.UntakeOutcome) == .deferred {
+            return false
         }
         // Count/outcome only — never the substance or amount (this is a device log).
         Logger.watchSync.notice("received watch \(message.kind, privacy: .public) → \(String(describing: outcome), privacy: .public)")
@@ -222,6 +252,7 @@ final class PhoneSyncCoordinator: NSObject {
         // nothing: push anyway, so the watch drops its own state for the phone's.
         if let change = message.medChange { WatchMedChange.record(change) }
         pushManifest()
+        return true
     }
 }
 

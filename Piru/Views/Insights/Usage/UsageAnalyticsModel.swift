@@ -87,8 +87,11 @@ final class UsageAnalyticsModel {
             snapshotFingerprint = fingerprint
         }
 
+        let calendar = Calendar.current
         var hasher = Hasher()
         hasher.combine(fingerprint)
+        hasher.combine(calendar.timeZone.identifier)
+        hasher.combine(TimeZoneMonitor.shared.revision)
         hasher.combine(range)
         hasher.combine(substanceFilter.sorted().joined(separator: "\u{1}"))
         hasher.combine(leftOut)
@@ -109,7 +112,6 @@ final class UsageAnalyticsModel {
         if let allowed {
             payload.entries = journal.entries.filter { allowed.contains($0.substanceIndex) }
         }
-        let calendar = Calendar.current
         let journalStart = journalStart
         let leftOutIndices = Set(SubstanceCategory.allCases.enumerated().compactMap {
             leftOut.contains($0.element) ? $0.offset : nil
@@ -273,6 +275,7 @@ final class UsageAnalyticsModel {
                 doseLevelIndex: dose.flatMap { ladder?.level(of: $0) }.map(Self.index(of:)),
                 commonDoses: dose.flatMap { ladder?.commonDoses(of: $0) },
                 timestamp: entry.timestamp,
+                timeZoneIdentifier: entry.timeZoneIdentifier,
                 amount: dose?.value,
                 unitIndex: dose.map { labels.unit(of: $0) },
                 sessionIndex: sessionIndex,

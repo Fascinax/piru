@@ -54,6 +54,7 @@ struct EffectInsightsView: View {
     private var refreshToken: Int {
         var hasher = Hasher()
         hasher.combine(DoseLogService.shared.shownRevision)
+        hasher.combine(TimeZoneMonitor.shared.revision)
         hasher.combine(Calendar.current.startOfDay(for: .now))
         hasher.combine(UserProfileStore.shared.weightKg)
         hasher.combine(UserProfileStore.shared.effectiveWakeMinutes)
