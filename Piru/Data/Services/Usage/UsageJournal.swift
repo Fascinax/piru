@@ -83,10 +83,9 @@ nonisolated struct UsageJournalIndex: Sendable {
     /// Substances by entry count, most first; ties by index.
     let ranking: [(substanceIndex: Int, count: Int)]
 
-    /// The last journal day of the range: today.
-    var today: Int {
-        dayCount - 1
-    }
+    /// The last journal day of the viewer's range (`bounds.end`), independent of
+    /// any ahead-of-viewer logged day that expanded ``dayCount``.
+    let today: Int
 
     /// The calendar date of journal day `day`.
     func date(ofDay day: Int) -> Date {
@@ -126,7 +125,10 @@ nonisolated struct UsageJournalIndex: Sendable {
         let firstDay = minDay
         let lastDay = maxDay
         self.firstDay = firstDay
-        dayCount = max(1, (calendar.dateComponents([.day], from: firstDay, to: lastDay).day ?? 0) + 1)
+        let totalDays = max(1, (calendar.dateComponents([.day], from: firstDay, to: lastDay).day ?? 0) + 1)
+        dayCount = totalDays
+        let todayOffset = calendar.dateComponents([.day], from: firstDay, to: baseLastDay).day ?? (totalDays - 1)
+        today = min(max(todayOffset, 0), totalDays - 1)
 
         // A journal holds far fewer days than doses: each day's ordinal and
         // weekday are worked out once.

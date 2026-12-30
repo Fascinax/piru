@@ -187,6 +187,13 @@ extension RoutineOccurrence: SyncGenerational {
               let dueDay = values["dueDay"]?.dateValue
         else { return nil }
         let dueDayKey = values["dueDayKey"]?.stringValue
+        let localDueDay: Date
+        if let dueDayKey {
+            guard let parsed = RoutineOccurrence.localMidnight(forDayKey: dueDayKey) else { return nil }
+            localDueDay = parsed
+        } else {
+            localDueDay = dueDay
+        }
         let slotMinutes = values["slotMinutes"]?.intValue
         let generation = values.syncGeneration
         guard SyncDeterministicID.uuid(
@@ -197,11 +204,12 @@ extension RoutineOccurrence: SyncGenerational {
             ),
             generation: generation,
         ) == id else { return nil }
-        let localDueDay = dueDayKey.flatMap { RoutineOccurrence.localMidnight(forDayKey: $0) } ?? dueDay
         let row = RoutineOccurrence(
             routineName: routineName, substance: substance, route: RouteOfAdministration(rawValue: routeRaw) ?? .oral,
             dueDay: localDueDay, dueDayKey: dueDayKey, slotMinutes: slotMinutes,
         )
+        // Preserve `nil` for legacy peers without `dueDayKey` so `row.syncID` keeps matching `id`.
+        row.dueDayKey = dueDayKey
         row.routeRaw = routeRaw
         row.syncGeneration = generation
         return row

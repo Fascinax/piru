@@ -11,20 +11,33 @@ nonisolated struct ForeignDose: Hashable, Sendable {
     let unit: String
     let timestamp: Date
     let volumeML: Double?
+    let timeZoneIdentifier: String?
 
-    init(profileID: UUID, entryID: UUID, amount: Double, unit: String, timestamp: Date, volumeML: Double? = nil) {
+    init(
+        profileID: UUID,
+        entryID: UUID,
+        amount: Double,
+        unit: String,
+        timestamp: Date,
+        volumeML: Double? = nil,
+        timeZoneIdentifier: String? = nil,
+    ) {
         self.profileID = profileID
         self.entryID = entryID
         self.amount = amount
         self.unit = unit
         self.timestamp = timestamp
         self.volumeML = volumeML
+        self.timeZoneIdentifier = timeZoneIdentifier
     }
 }
 
 extension ForeignDose {
     var snapshot: InventoryMath.DoseSnapshot {
-        InventoryMath.DoseSnapshot(amount: amount, unit: unit, timestamp: timestamp, volumeML: volumeML)
+        InventoryMath.DoseSnapshot(
+            amount: amount, unit: unit, timestamp: timestamp,
+            volumeML: volumeML, timeZoneIdentifier: timeZoneIdentifier,
+        )
     }
 }
 
@@ -370,6 +383,7 @@ extension SharedInventory {
         let unit: String
         let timestamp: Date
         let volumeML: Double?
+        let timeZoneIdentifier: String?
     }
 
     /// Every store's items, and the doses of each profile something is shared
@@ -407,6 +421,7 @@ extension SharedInventory {
                     profileID: store.profileID, id: dose.id, substance: dose.substance, substanceUID: dose.substanceUID,
                     saltForm: dose.saltForm, isomer: dose.isomer, productName: dose.productName,
                     amount: dose.amount, unit: dose.unit, timestamp: dose.timestamp, volumeML: dose.volumeML,
+                    timeZoneIdentifier: dose.timeZoneIdentifier,
                 ))
             }
         }
@@ -455,7 +470,7 @@ extension SharedInventory {
                 ) else { continue }
                 routed[target.key, default: []].append(ForeignDose(
                     profileID: profile, entryID: dose.id, amount: dose.amount, unit: dose.unit, timestamp: dose.timestamp,
-                    volumeML: dose.volumeML,
+                    volumeML: dose.volumeML, timeZoneIdentifier: dose.timeZoneIdentifier,
                 ))
             }
         }

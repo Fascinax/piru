@@ -541,6 +541,17 @@ struct DoseTimeZoneTests {
         let recreated = try #require(RoutineOccurrence.makeForSync(id: beforeID, values: beforeValues))
         #expect(recreated.syncID == beforeID)
         #expect(recreated.dueDayKey == "2026-10-12")
+
+        // Legacy peer records without `dueDayKey` keep their nil key and timestamp-based `syncID`.
+        let legacy = RoutineOccurrence(
+            routineName: "Morning", substance: "Testine", route: .oral,
+            dueDay: dayKey(12, in: Self.paris), slotMinutes: 8 * 60,
+        )
+        legacy.dueDayKey = nil
+        let legacyID = legacy.syncID
+        let legacyRecreated = try #require(RoutineOccurrence.makeForSync(id: legacyID, values: legacy.syncValues))
+        #expect(legacyRecreated.dueDayKey == nil)
+        #expect(legacyRecreated.syncID == legacyID)
     }
 
     @Test
@@ -571,30 +582,31 @@ struct DoseTimeZoneTests {
         let monitor = TimeZoneMonitor(defaults: defaults, initialZoneID: Self.paris)
 
         // First call seeds both profiles in Paris without bumping revision.
-        #expect(!monitor.reconcileIfNeeded(container: ownerContainer, profileID: ownerID, currentZoneID: Self.paris))
-        #expect(!monitor.reconcileIfNeeded(container: secondContainer, profileID: secondProfileID, currentZoneID: Self.paris))
+        #expect(monitor.reconcileIfNeeded(container: ownerContainer, profileID: ownerID, currentZoneID: Self.paris) == .unchanged)
+        #expect(monitor.reconcileIfNeeded(container: secondContainer, profileID: secondProfileID, currentZoneID: Self.paris) == .unchanged)
         #expect(monitor.revision == 0)
 
-        // A transient failure during re-anchoring must NOT advance the owner's store marker.
+        // A transient failure during re-anchoring returns `.failed` and keeps the store marker.
         struct TransientError: Error {}
-        _ = monitor.reconcileIfNeeded(
+        let failed = monitor.reconcileIfNeeded(
             container: ownerContainer, profileID: ownerID, currentZoneID: Self.tokyo,
             reanchor: { _, _, _ in throw TransientError() },
         )
+        #expect(failed == .failed)
         #expect(ownerRow.dueDay == dayKey(12, in: Self.paris))
 
         // Next pass retries and completes the owner's re-anchoring cleanly.
-        #expect(monitor.reconcileIfNeeded(container: ownerContainer, profileID: ownerID, currentZoneID: Self.tokyo))
+        #expect(monitor.reconcileIfNeeded(container: ownerContainer, profileID: ownerID, currentZoneID: Self.tokyo) == .updated)
         #expect(monitor.currentIdentifier == Self.tokyo)
         #expect(ownerRow.dueDay == dayKey(12, in: Self.tokyo))
 
         // Repeated check in Tokyo is a no-op for the owner store.
         let settledRevision = monitor.revision
-        #expect(!monitor.reconcileIfNeeded(container: ownerContainer, profileID: ownerID, currentZoneID: Self.tokyo))
+        #expect(monitor.reconcileIfNeeded(container: ownerContainer, profileID: ownerID, currentZoneID: Self.tokyo) == .unchanged)
         #expect(monitor.revision == settledRevision)
 
-        // Second profile still held Paris and re-anchors independently when reconciled.
-        #expect(monitor.reconcileIfNeeded(container: secondContainer, profileID: secondProfileID, currentZoneID: Self.tokyo))
+        // Second profile kept its own Paris marker and re-anchors independently when reconciled.
+        #expect(monitor.reconcileIfNeeded(container: secondContainer, profileID: secondProfileID, currentZoneID: Self.tokyo) == .updated)
         #expect(secondRow.dueDay == dayKey(12, in: Self.tokyo))
         #expect(monitor.revision == settledRevision + 1)
     }
@@ -694,5 +706,10 @@ struct DoseTimeZoneTests {
         // `daysBySubstance` is strictly ascending and deduplicated (Oct 12 and Oct 13).
         let substanceDays = index.daysBySubstance[0] ?? []
         #expect(substanceDays == [0, 1])
+        // Non-contiguous day entries (Oct 12 -> Oct 13 -> Oct 12) collapse into 2 days, not 3.
+        let stack = UsageAnalytics.dayStack(index)
+        #expect(stack.counts[0] == 2)
+        // `today` remains anchored to the viewer's `bounds.end` day (Oct 13 = ordinal 1).
+        #expect(index.today == 1)
     }
 }

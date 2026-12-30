@@ -26,6 +26,9 @@ enum RoutineOccurrenceService {
     /// when the plan has something to write: an unchanged day leaves the
     /// context untouched, so no `@Query` re-evaluates for nothing.
     static func reconcile(in context: ModelContext, now: Date = .now) {
+        guard TimeZoneMonitor.shared.reconcileStoreIfNeeded(container: context.container, profileID: ProfileScope.currentID) != .failed else {
+            return
+        }
         let today = Calendar.current.journalDay(for: now)
         let plan = plan(from: context, today: today, products: CustomSubstanceStore.shared.productMeds)
         guard !plan.isEmpty else { return }

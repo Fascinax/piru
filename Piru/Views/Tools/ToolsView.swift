@@ -275,8 +275,10 @@ private struct MyMedsToolCard: View {
 
     /// The journal day's occurrences, the same day the My Meds card shows.
     private var todayOccurrences: [RoutineOccurrence] {
-        let today = Calendar.current.journalDay(for: .now)
-        return recentOccurrences.filter { $0.dueDay >= today }
+        let calendar = Calendar.current
+        let today = calendar.journalDay(for: .now)
+        let tomorrow = calendar.journalDay(after: today)
+        return recentOccurrences.filter { $0.dueDay >= today && $0.dueDay < tomorrow }
     }
 
     var body: some View {

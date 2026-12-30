@@ -61,6 +61,13 @@ final class TimeZoneMonitor {
         #endif
     }
 
+    /// Result of checking and reconciling a store's time zone marker.
+    enum ReconcileOutcome: Equatable {
+        case unchanged
+        case updated
+        case failed
+    }
+
     /// Responds to a live OS time zone notification (iOS/macOS or Android).
     func handleSystemTimeZoneChange(container: ModelContainer?) {
         #if !os(Android)
@@ -69,15 +76,15 @@ final class TimeZoneMonitor {
         let current = TimeZone.current.identifier
         let capturedProfileID = ProfileScope.currentID
         let isLinked = ProfileScope.linkedProfile?.id == capturedProfileID
-        let changed = reconcileIfNeeded(
+        let outcome = reconcileIfNeeded(
             container: container,
             profileID: capturedProfileID,
             currentZoneID: current,
             forceNotify: true,
         )
-        guard changed else { return }
+        guard outcome != .unchanged else { return }
         invalidateExternalCaches()
-        guard let container, !container.isLaunchFallback else { return }
+        guard outcome == .updated, let container, !container.isLaunchFallback else { return }
         Task(name: "Resync med reminders after time zone change") {
             await SubstanceStore.shared.ensureAllLoaded()
             if DoseLogService.takesBookkeeping(capturedProfileID), !isLinked {
@@ -91,28 +98,30 @@ final class TimeZoneMonitor {
 
     /// Checks whether the system time zone moved since `profileID`'s store was
     /// last reconciled (launch, foreground, profile switch, background refresh,
-    /// remote merge, or background profile reminder sync). Re-anchors
-    /// `RoutineOccurrence.dueDay` before reminder reconciliation runs so
-    /// today's occurrences are neither expired as `missed` nor duplicated.
+    /// remote merge, watch/manifest reads, or background profile reminder sync).
+    /// Re-anchors `RoutineOccurrence.dueDay` before reminder reconciliation runs
+    /// so today's occurrences are neither expired as `missed` nor duplicated.
+    /// Returns `.failed` if re-anchoring threw so callers abort reconciliation
+    /// instead of evaluating un-migrated rows.
     @discardableResult
     func reconcileStoreIfNeeded(
         container: ModelContainer?,
         profileID: UUID = ProfileScope.currentID,
-    ) -> Bool {
+    ) -> ReconcileOutcome {
         #if !os(Android)
             NSTimeZone.resetSystemTimeZone()
         #endif
         let current = TimeZone.current.identifier
-        let changed = reconcileIfNeeded(
+        let outcome = reconcileIfNeeded(
             container: container,
             profileID: profileID,
             currentZoneID: current,
             forceNotify: false,
         )
-        if changed {
+        if outcome == .updated {
             invalidateExternalCaches()
         }
-        return changed
+        return outcome
     }
 
     /// Pure state and store reconciliation over injectable `defaults` and
@@ -125,8 +134,8 @@ final class TimeZoneMonitor {
         currentZoneID: String = TimeZone.current.identifier,
         forceNotify: Bool = false,
         reanchor: (TimeZone, TimeZone, ModelContext) throws -> Int = RoutineOccurrenceService.reanchorDueDays(from:to:in:),
-    ) -> Bool {
-        guard let toZone = TimeZone(identifier: currentZoneID) else { return false }
+    ) -> ReconcileOutcome {
+        guard let toZone = TimeZone(identifier: currentZoneID) else { return .failed }
 
         let previousSystem = defaults.string(forKey: Self.systemZoneKey)
         var systemChanged = false
@@ -141,21 +150,32 @@ final class TimeZoneMonitor {
         }
 
         var storeChanged = false
+        var storeFailed = false
         if let container, !container.isLaunchFallback,
            DoseLogService.takesBookkeeping(profileID),
            ProfileScope.linkedProfile?.id != profileID {
             let storeKey = ProfileScope.key(Self.storeZoneKeyBase, for: profileID)
-            let previousStore = defaults.string(forKey: storeKey) ?? previousSystem
+            let recordedStore = defaults.string(forKey: storeKey)
+            let previousStore = recordedStore ?? previousSystem
             if let previousStore {
-                if previousStore != currentZoneID,
-                   let fromZone = TimeZone(identifier: previousStore) {
-                    do {
-                        _ = try reanchor(fromZone, toZone, container.mainContext)
-                        defaults.set(currentZoneID, forKey: storeKey)
-                        storeChanged = true
-                    } catch {
-                        // Keep the previous marker so the next pass retries re-anchoring.
+                if previousStore != currentZoneID {
+                    if let fromZone = TimeZone(identifier: previousStore) {
+                        do {
+                            _ = try reanchor(fromZone, toZone, container.mainContext)
+                            defaults.set(currentZoneID, forKey: storeKey)
+                            storeChanged = true
+                        } catch {
+                            // Keep the previous marker so the next pass retries re-anchoring
+                            // and callers skip reconciling un-migrated rows.
+                            storeFailed = true
+                        }
+                    } else {
+                        storeFailed = true
                     }
+                } else if recordedStore == nil {
+                    // Seed this profile's own marker so a later system transition
+                    // triggered by another profile still detects this store's move.
+                    defaults.set(currentZoneID, forKey: storeKey)
                 }
             } else {
                 defaults.set(currentZoneID, forKey: storeKey)
@@ -165,12 +185,12 @@ final class TimeZoneMonitor {
         if systemChanged || storeChanged {
             currentIdentifier = currentZoneID
             revision += 1
-            return true
+            return storeFailed ? .failed : .updated
         }
         if currentIdentifier != currentZoneID {
             currentIdentifier = currentZoneID
         }
-        return false
+        return storeFailed ? .failed : .unchanged
     }
 
     private func invalidateExternalCaches() {

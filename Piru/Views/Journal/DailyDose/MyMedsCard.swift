@@ -78,8 +78,10 @@ struct MyMedsCard: View {
     }
 
     private var todayOccurrences: [RoutineOccurrence] {
+        let calendar = Calendar.current
         let today = Self.today
-        return recentOccurrences.filter { $0.dueDay >= today }
+        let tomorrow = calendar.journalDay(after: today)
+        return recentOccurrences.filter { $0.dueDay >= today && $0.dueDay < tomorrow }
     }
 
     /// Yesterday's slots that ended the day unlogged (`missed` is written by

@@ -841,18 +841,24 @@ nonisolated enum UsageAnalytics {
         journalStart: Date? = nil,
     ) -> UsageWindowCount {
         let bounds = bounds(for: range, firstTimestamp: entries.map(\.timestamp).min(), now: now, journalStart: journalStart)
-        let firstDay = calendar.journalDay(for: bounds.start, boundaryHour: boundaryHour)
-        let lastDay = calendar.journalDay(for: bounds.end, boundaryHour: boundaryHour)
+        let baseFirstDay = calendar.journalDay(for: bounds.start, boundaryHour: boundaryHour)
+        let baseLastDay = calendar.journalDay(for: bounds.end, boundaryHour: boundaryHour)
+        var entryDays: [Date] = []
+        var firstDay = baseFirstDay
+        var lastDay = baseLastDay
+        for entry in entries where entry.timestamp >= bounds.start && entry.timestamp <= bounds.end {
+            let day = calendar.journalDay(for: entry.timestamp, loggedIn: entry.timeZoneIdentifier, boundaryHour: boundaryHour)
+            entryDays.append(day)
+            if day < firstDay { firstDay = day }
+            if day > lastDay { lastDay = day }
+        }
         let dayCount = max(1, (calendar.dateComponents([.day], from: firstDay, to: lastDay).day ?? 0) + 1)
         var counts = Array(repeating: 0, count: dayCount)
-        var total = 0
-        for entry in entries where entry.timestamp >= bounds.start && entry.timestamp <= bounds.end {
-            total += 1
-            let day = calendar.journalDay(for: entry.timestamp, loggedIn: entry.timeZoneIdentifier, boundaryHour: boundaryHour)
+        for day in entryDays {
             let offset = calendar.dateComponents([.day], from: firstDay, to: day).day ?? 0
             counts[min(dayCount - 1, max(0, offset))] += 1
         }
-        return UsageWindowCount(entryCount: total, averagePerDay: Double(total) / bounds.loggedDays, buckets: counts)
+        return UsageWindowCount(entryCount: entryDays.count, averagePerDay: Double(entryDays.count) / bounds.loggedDays, buckets: counts)
     }
 
     /// A rate to one decimal. A rate that is above zero and would round to
@@ -878,8 +884,12 @@ nonisolated enum UsageAnalytics {
         calendar: Calendar,
     ) -> UsageHeatmap {
         let rowWeekdays = (0 ..< 7).map { (calendar.firstWeekday - 1 + $0) % 7 + 1 }
-        guard let firstWeek = calendar.dateInterval(of: .weekOfYear, for: bounds.start)?.start,
-              let lastWeek = calendar.dateInterval(of: .weekOfYear, for: bounds.end)?.start else {
+        let baseStartDay = calendar.sessionDayStart(for: bounds.start)
+        let baseEndDay = calendar.sessionDayStart(for: bounds.end)
+        let startDay = min(baseStartDay, dayIndex.keys.min() ?? baseStartDay)
+        let endDay = max(baseEndDay, dayIndex.keys.max() ?? baseEndDay)
+        guard let firstWeek = calendar.dateInterval(of: .weekOfYear, for: startDay)?.start,
+              let lastWeek = calendar.dateInterval(of: .weekOfYear, for: endDay)?.start else {
             return UsageHeatmap(weekStarts: [], rowWeekdays: rowWeekdays, cells: [], maxCount: 0, maxCommon: 0)
         }
 
@@ -892,9 +902,10 @@ nonisolated enum UsageAnalytics {
             cursor = next
         }
 
-        let startDay = calendar.sessionDayStart(for: bounds.start)
-        let endDay = calendar.sessionDayStart(for: bounds.end)
-        let windowStartDay = calendar.sessionDayStart(for: max(bounds.start, (window ?? bounds).start))
+        let windowStartDay = min(
+            endDay,
+            calendar.sessionDayStart(for: max(bounds.start, (window ?? bounds).start)),
+        )
 
         var cells: [UsageHeatmapCell] = []
         cells.reserveCapacity(weekStarts.count * 7)

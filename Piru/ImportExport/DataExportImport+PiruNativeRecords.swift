@@ -441,29 +441,33 @@ extension DataExportImport {
     }
 
     private static func importRoutineOccurrences(_ list: [PiruRoutineOccurrenceData], context: ModelContext) throws {
-        func key(routine: String, substance: String, uid: String?, route: String, day: Date, dayKey: String?, slot: Int?) -> String {
+        func key(routine: String, substance: String, uid: String?, route: String, dayToken: String, slot: Int?) -> String {
             let identity = uid.flatMap { $0.isEmpty ? nil : $0 } ?? substance.lowercased()
-            let dayToken = dayKey.flatMap { $0.isEmpty ? nil : $0 } ?? String(day.msSince1970)
             return "\(routine)|\(identity)|\(route)|\(dayToken)|\(slot.map(String.init) ?? "-")"
         }
         var seen = try Set(context.fetch(FetchDescriptor<RoutineOccurrence>()).map {
-            key(
+            let token = $0.dueDayKey.flatMap { $0.isEmpty ? nil : $0 } ?? RoutineOccurrence.dayKey(for: $0.dueDay)
+            return key(
                 routine: $0.routineName, substance: $0.substance, uid: $0.substanceUID,
-                route: $0.routeRaw, day: $0.dueDay, dayKey: $0.dueDayKey, slot: $0.slotMinutes,
+                route: $0.routeRaw, dayToken: token, slot: $0.slotMinutes,
             )
         })
         for data in list {
-            let day = Date(ms: data.dueDay)
+            let rawDay = Date(ms: data.dueDay)
+            let dayKey = data.dueDayKey.flatMap { $0.isEmpty ? nil : $0 }
+            let day = dayKey.flatMap { RoutineOccurrence.localMidnight(forDayKey: $0) } ?? rawDay
+            let token = dayKey ?? RoutineOccurrence.dayKey(for: day)
             let slot = data.slotMinutes.flatMap(importedSlot)
             let occurrenceKey = key(
                 routine: data.routineName, substance: data.substance, uid: data.substanceUID,
-                route: data.route, day: day, dayKey: data.dueDayKey, slot: slot,
+                route: data.route, dayToken: token, slot: slot,
             )
             guard seen.insert(occurrenceKey).inserted else { continue }
             let occurrence = RoutineOccurrence(
                 routineName: data.routineName, substance: data.substance, substanceUID: data.substanceUID,
-                route: .oral, dueDay: day, dueDayKey: data.dueDayKey, slotMinutes: slot,
+                route: .oral, dueDay: day, dueDayKey: dayKey, slotMinutes: slot,
             )
+            occurrence.dueDayKey = dayKey
             occurrence.routeRaw = data.route
             occurrence.stateRaw = data.state
             occurrence.satisfyingEntryID = data.satisfyingEntryID

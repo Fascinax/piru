@@ -703,7 +703,7 @@ struct ExportRoundTripTests {
 
         let occurrence = RoutineOccurrence(
             routineName: "Morning", substance: "Sertraline", substanceUID: "uid-sertraline", route: .sublingual,
-            dueDay: t0, slotMinutes: 480,
+            dueDay: Calendar.current.startOfDay(for: t0), slotMinutes: 480,
         )
         occurrence.state = .skipped
         occurrence.satisfyingEntryID = drink.id
