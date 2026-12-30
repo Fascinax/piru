@@ -187,6 +187,8 @@ enum WatchDoseReceiver {
         case removed(UUID)
         /// No dose ticks that slot any more — nothing to remove.
         case nothingToRemove
+        /// Time-zone re-anchoring failed; caller should hold and retry in order.
+        case deferred
         case staleJournal
     }
 
@@ -198,6 +200,9 @@ enum WatchDoseReceiver {
     @discardableResult
     static func untake(_ untake: WatchMedUntake, in context: ModelContext, journalGeneration: Int = 0) -> UntakeOutcome {
         guard JournalResetGeneration.accepts(untake, generation: journalGeneration) else { return .staleJournal }
+        if untake.entryID == nil, !RoutineOccurrenceService.reconcile(in: context) {
+            return .deferred
+        }
         guard let entry = entry(untakenBy: untake, in: context) else { return .nothingToRemove }
         let id = entry.id
         SessionEditingService.shared.delete(entry, in: context)

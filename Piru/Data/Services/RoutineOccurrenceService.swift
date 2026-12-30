@@ -76,7 +76,18 @@ enum RoutineOccurrenceService {
         save: (ModelContext) throws -> Void = { try $0.save() },
     ) throws -> Int {
         guard fromZone.identifier != toZone.identifier else { return 0 }
-        let rows = try context.fetch(FetchDescriptor<RoutineOccurrence>())
+        // Isolate into a dedicated context when `context` already carries unrelated
+        // pending edits, so a failed save never rolls back user changes outside this
+        // migration.
+        let targetContext: ModelContext
+        if context.hasChanges {
+            let scratch = ModelContext(context.container)
+            scratch.autosaveEnabled = false
+            targetContext = scratch
+        } else {
+            targetContext = context
+        }
+        let rows = try targetContext.fetch(FetchDescriptor<RoutineOccurrence>())
         guard !rows.isEmpty else { return 0 }
 
         var fromCalendar = Calendar(identifier: .gregorian)
@@ -86,6 +97,9 @@ enum RoutineOccurrenceService {
         for row in rows where row.dueDay != .distantPast {
             if let key = row.dueDayKey, !key.isEmpty {
                 guard let target = RoutineOccurrence.localMidnight(forDayKey: key, in: toZone) else { continue }
+                if row.syncDueDay == nil {
+                    row.syncDueDay = row.dueDay
+                }
                 if target != row.dueDay {
                     row.dueDay = target
                     changed += 1
@@ -95,6 +109,9 @@ enum RoutineOccurrenceService {
                 let key = RoutineOccurrence.dayKey(for: row.dueDay, in: fromZone)
                 let target = RoutineOccurrence.localMidnight(forDayKey: key, in: toZone)
                     ?? reanchoredDueDay(row.dueDay, from: fromZone, to: toZone)
+                if row.syncDueDay == nil {
+                    row.syncDueDay = row.dueDay
+                }
                 row.dueDayKey = key
                 if target != row.dueDay {
                     row.dueDay = target
@@ -139,7 +156,7 @@ enum RoutineOccurrenceService {
                         winner.dueDayKey = key
                     }
                     survivors[matchIndex] = winner
-                    context.delete(loser)
+                    targetContext.delete(loser)
                     changed += 1
                 } else {
                     survivors.append(candidate)
@@ -149,11 +166,11 @@ enum RoutineOccurrenceService {
 
         if changed > 0 {
             do {
-                try save(context)
+                try save(targetContext)
             } catch {
                 // Restore original in-memory state so a subsequent retry still
                 // detects the unpersisted migration instead of seeing `changed == 0`.
-                context.rollback()
+                targetContext.rollback()
                 throw error
             }
         }

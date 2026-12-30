@@ -102,6 +102,9 @@ extension DoseRoutine: SyncGenerational {
 extension RoutineOccurrence: SyncGenerational {
     nonisolated static let syncType = "routineOccurrence"
     nonisolated static let syncIdentityAttributeNames: Set<String> = []
+    /// `syncDueDay` is the local backing for the `"dueDay"` wire field, not a
+    /// separate synced attribute.
+    nonisolated static let syncLocalAttributeNames: Set<String> = ["syncDueDay"]
 
     private nonisolated static func naturalKey(
         routineName: String,
@@ -114,16 +117,12 @@ extension RoutineOccurrence: SyncGenerational {
         return "\(routineName)\u{1F}\(substance.lowercased())\u{1F}\(routeRaw)\u{1F}\(daySeconds)\u{1F}\(slotMinutes.map(String.init) ?? "")"
     }
 
-    private nonisolated static func wireDueDay(dueDay: Date, dueDayKey: String?) -> Date {
-        dueDayKey.flatMap(RoutineOccurrence.canonicalUTCDate(forDayKey:)) ?? dueDay
-    }
-
     nonisolated var syncID: UUID {
         SyncDeterministicID.uuid(
             type: Self.syncType,
             key: Self.naturalKey(
                 routineName: routineName, substance: substance, routeRaw: routeRaw,
-                wireDueDay: Self.wireDueDay(dueDay: dueDay, dueDayKey: dueDayKey),
+                wireDueDay: syncDueDay ?? dueDay,
                 slotMinutes: slotMinutes,
             ),
             generation: syncGeneration,
@@ -157,10 +156,11 @@ extension RoutineOccurrence: SyncGenerational {
         SyncField(
             name: "dueDay",
             read: { row in
-                .date(Self.wireDueDay(dueDay: row.dueDay, dueDayKey: row.dueDayKey))
+                .date(row.syncDueDay ?? row.dueDay)
             },
             write: { row, value in
                 guard case let .date(date) = value else { return false }
+                row.syncDueDay = date
                 if let key = row.dueDayKey, let local = RoutineOccurrence.localMidnight(forDayKey: key) {
                     row.dueDay = local
                 } else {
@@ -196,18 +196,17 @@ extension RoutineOccurrence: SyncGenerational {
         }
         let slotMinutes = values["slotMinutes"]?.intValue
         let generation = values.syncGeneration
-        let canonicalWireDay = wireDueDay(dueDay: dueDay, dueDayKey: dueDayKey)
         guard SyncDeterministicID.uuid(
             type: Self.syncType,
             key: naturalKey(
                 routineName: routineName, substance: substance, routeRaw: routeRaw,
-                wireDueDay: canonicalWireDay, slotMinutes: slotMinutes,
+                wireDueDay: dueDay, slotMinutes: slotMinutes,
             ),
             generation: generation,
         ) == id else { return nil }
         let row = RoutineOccurrence(
             routineName: routineName, substance: substance, route: RouteOfAdministration(rawValue: routeRaw) ?? .oral,
-            dueDay: localDueDay, dueDayKey: dueDayKey, slotMinutes: slotMinutes,
+            dueDay: localDueDay, dueDayKey: dueDayKey, syncDueDay: dueDay, slotMinutes: slotMinutes,
         )
         // Preserve `nil` for legacy peers without `dueDayKey` so `row.syncID` keeps matching `id`.
         row.dueDayKey = dueDayKey

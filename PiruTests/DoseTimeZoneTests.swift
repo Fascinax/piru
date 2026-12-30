@@ -538,11 +538,13 @@ struct DoseTimeZoneTests {
         #expect(row.syncValues == beforeValues)
 
         // Materializing from the synced wire values reproduces the same identity on any device,
-        // and matches the shipped `v1.19-b105` timestamp-based identity derived from wire `dueDay`.
+        // keeps the original Paris midnight on the wire so a stationary `v1.19-b105` peer in Paris
+        // still matches `$0.dueDay == today`, and matches `v1.19-b105`'s timestamp-based `syncID`.
         let recreated = try #require(RoutineOccurrence.makeForSync(id: beforeID, values: beforeValues))
         #expect(recreated.syncID == beforeID)
         #expect(recreated.dueDayKey == "2026-10-12")
         let wireDueDay = try #require(beforeValues["dueDay"]?.dateValue)
+        #expect(wireDueDay == dayKey(12, in: Self.paris))
         let shippedID = SyncDeterministicID.uuid(
             type: RoutineOccurrence.syncType,
             key: "Morning\u{1F}testine\u{1F}oral\u{1F}\(Int64(wireDueDay.timeIntervalSince1970.rounded()))\u{1F}480",
@@ -623,6 +625,62 @@ struct DoseTimeZoneTests {
         #expect(monitor.reconcileIfNeeded(container: secondContainer, profileID: secondProfileID, currentZoneID: Self.tokyo) == .updated)
         #expect(secondRow.dueDay == dayKey(12, in: Self.tokyo))
         #expect(monitor.revision == settledRevision + 1)
+
+        // Unseeded profile inheriting `systemZoneKey` preserves the pre-transition marker on failure.
+        let freshSuite = "piru.test.tz.unseeded.\(UUID().uuidString)"
+        let freshDefaults = try #require(UserDefaults(suiteName: freshSuite))
+        defer { UserDefaults().removePersistentDomain(forName: freshSuite) }
+        freshDefaults.set(Self.paris, forKey: TimeZoneMonitor.systemZoneKey)
+        let thirdProfileID = UUID()
+        let thirdContainer = try makeContainer()
+        let thirdRow = RoutineOccurrence(
+            substance: "Testine", route: .oral,
+            dueDay: dayKey(12, in: Self.paris), dueDayKey: "2026-10-12", slotMinutes: 8 * 60,
+        )
+        thirdContainer.mainContext.insert(thirdRow)
+        try thirdContainer.mainContext.save()
+
+        let freshMonitor = TimeZoneMonitor(defaults: freshDefaults, initialZoneID: Self.paris)
+        let firstAttempt = freshMonitor.reconcileIfNeeded(
+            container: thirdContainer, profileID: thirdProfileID, currentZoneID: Self.tokyo,
+            reanchor: { _, _, _ in throw TransientError() },
+        )
+        #expect(firstAttempt == .failed)
+        #expect(thirdRow.dueDay == dayKey(12, in: Self.paris))
+        // Retry still sees the preserved Paris marker for `thirdProfileID` and succeeds.
+        #expect(freshMonitor.reconcileIfNeeded(container: thirdContainer, profileID: thirdProfileID, currentZoneID: Self.tokyo) == .updated)
+        #expect(thirdRow.dueDay == dayKey(12, in: Self.tokyo))
+    }
+
+    @Test
+    func `Failed re-anchor save isolates unrelated pending edits on mainContext`() throws {
+        let paris = try #require(TimeZone(identifier: Self.paris))
+        let tokyo = try #require(TimeZone(identifier: Self.tokyo))
+        let container = try makeContainer()
+        let context = container.mainContext
+
+        let row = RoutineOccurrence(
+            substance: "Testine", route: .oral,
+            dueDay: dayKey(12, in: Self.paris), dueDayKey: "2026-10-12", slotMinutes: 8 * 60,
+        )
+        context.insert(row)
+        try context.save()
+
+        // Unrelated unsaved edit on `mainContext` before migration runs.
+        let pendingDose = DoseEntry(substance: "Caffeine", amount: 80)
+        context.insert(pendingDose)
+        #expect(context.hasChanges)
+
+        struct SaveFailure: Error {}
+        #expect(throws: SaveFailure.self) {
+            _ = try RoutineOccurrenceService.reanchorDueDays(
+                from: paris, to: tokyo, in: context,
+                save: { _ in throw SaveFailure() },
+            )
+        }
+        // The unrelated unsaved dose is still pending on `mainContext`, untouched.
+        let doses = try context.fetch(FetchDescriptor<DoseEntry>())
+        #expect(doses.contains { $0.id == pendingDose.id })
     }
 
     @Test

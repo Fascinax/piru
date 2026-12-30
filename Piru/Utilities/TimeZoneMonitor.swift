@@ -167,11 +167,18 @@ final class TimeZoneMonitor {
                             defaults.set(currentZoneID, forKey: storeKey)
                             storeChanged = true
                         } catch {
-                            // Keep the previous marker so the next pass retries re-anchoring
-                            // and callers skip reconciling un-migrated rows.
+                            // Persist the pre-transition marker for this profile if it was
+                            // previously inheriting `systemZoneKey`, so the next pass retries
+                            // instead of falling back to the updated system zone.
+                            if recordedStore == nil {
+                                defaults.set(previousStore, forKey: storeKey)
+                            }
                             storeFailed = true
                         }
                     } else {
+                        if recordedStore == nil {
+                            defaults.set(previousStore, forKey: storeKey)
+                        }
                         storeFailed = true
                     }
                 } else if recordedStore == nil {

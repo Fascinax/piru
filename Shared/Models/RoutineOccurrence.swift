@@ -38,9 +38,14 @@ final class RoutineOccurrence {
     /// Logical calendar date (`"YYYY-MM-DD"`) this occurrence belongs to,
     /// independent of the device's time zone. Additive with `nil` default —
     /// a pure lightweight migration. Keeps time zone re-anchoring unambiguous
-    /// across exact 24-hour date-line jumps and gives Sync a zone-independent
-    /// logical identity.
+    /// across exact 24-hour date-line jumps and lets peers anchor `dueDay`
+    /// onto their own local midnight.
     var dueDayKey: String?
+    /// Immutable Sync wire anchor for `"dueDay"` (the original creation midnight),
+    /// preserved untouched across local time-zone re-anchoring so `syncID` stays
+    /// stable across travel, peers in different zones converge without ping-pong,
+    /// and older builds (`v1.19-b105`) keep matching their local midnight.
+    var syncDueDay: Date?
     /// Backing storage for ``state``.
     var stateRaw: String = "pending"
     /// The `DoseEntry.id` that satisfied this occurrence (when `logged`).
@@ -59,6 +64,7 @@ final class RoutineOccurrence {
         route: RouteOfAdministration,
         dueDay: Date,
         dueDayKey: String? = nil,
+        syncDueDay: Date? = nil,
         slotMinutes: Int? = nil,
     ) {
         self.routineName = routineName
@@ -67,6 +73,7 @@ final class RoutineOccurrence {
         routeRaw = route.rawValue
         self.dueDay = dueDay
         self.dueDayKey = dueDayKey ?? (dueDay == .distantPast ? nil : Self.dayKey(for: dueDay))
+        self.syncDueDay = syncDueDay ?? (dueDay == .distantPast ? nil : dueDay)
         self.slotMinutes = slotMinutes
     }
 
@@ -95,14 +102,6 @@ final class RoutineOccurrence {
         let check = calendar.dateComponents([.year, .month, .day], from: date)
         guard check.year == year, check.month == month, check.day == day else { return nil }
         return calendar.startOfDay(for: date)
-    }
-
-    /// Zone-invariant midnight UTC for logical calendar date `key`, emitted on
-    /// the Sync wire for `"dueDay"` so devices in different zones converge
-    /// without rewriting each other's local midnight.
-    nonisolated static func canonicalUTCDate(forDayKey key: String) -> Date? {
-        guard let utc = TimeZone(secondsFromGMT: 0) else { return nil }
-        return localMidnight(forDayKey: key, in: utc)
     }
 
     private nonisolated static func pad(_ value: Int, width: Int) -> String {

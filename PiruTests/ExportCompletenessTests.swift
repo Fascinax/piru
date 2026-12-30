@@ -167,8 +167,9 @@ private enum Fields {
     static let routineOccurrence: [FieldCheck<RoutineOccurrence>] = [
         field("routineName", \.routineName), field("substance", \.substance), field("substanceUID", \.substanceUID),
         field("routeRaw", \.routeRaw), field("dueDay", \.dueDay), field("dueDayKey", \.dueDayKey),
-        field("stateRaw", \.stateRaw), field("satisfyingEntryID", \.satisfyingEntryID),
-        field("slotMinutes", \.slotMinutes), field("syncGeneration", \.syncGeneration),
+        field("syncDueDay", \.syncDueDay), field("stateRaw", \.stateRaw),
+        field("satisfyingEntryID", \.satisfyingEntryID), field("slotMinutes", \.slotMinutes),
+        field("syncGeneration", \.syncGeneration),
     ]
 
     static let labMeasurement: [FieldCheck<LabMeasurement>] = [
