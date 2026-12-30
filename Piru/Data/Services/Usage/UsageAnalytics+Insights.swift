@@ -146,19 +146,24 @@ nonisolated extension UsageAnalytics {
         for substance in index.substancesByDays {
             guard let positions = index.bySubstance[substance],
                   (index.daysBySubstance[substance]?.count ?? 0) >= minimumSpanDays else { continue }
-            var days: [UsageDaySpanDay] = []
-            var multiDose = 0
-            var cursor = 0
-            while cursor < positions.count {
-                let first = index.entries[positions[cursor]]
-                var end = cursor
-                while end + 1 < positions.count, index.entries[positions[end + 1]].day == first.day {
-                    end += 1
+            var byDay: [Int: (first: Double, last: Double, count: Int)] = [:]
+            for position in positions {
+                let entry = index.entries[position]
+                if let existing = byDay[entry.day] {
+                    byDay[entry.day] = (
+                        first: min(existing.first, entry.clock),
+                        last: max(existing.last, entry.clock),
+                        count: existing.count + 1,
+                    )
+                } else {
+                    byDay[entry.day] = (first: entry.clock, last: entry.clock, count: 1)
                 }
-                if end > cursor { multiDose += 1 }
-                days.append(UsageDaySpanDay(day: first.day, first: first.clock, last: index.entries[positions[end]].clock))
-                cursor = end + 1
             }
+            let days = byDay.keys.sorted().compactMap { day -> UsageDaySpanDay? in
+                guard let span = byDay[day] else { return nil }
+                return UsageDaySpanDay(day: day, first: span.first, last: span.last)
+            }
+            let multiDose = byDay.values.count { $0.count > 1 }
             guard let typicalFirst = median(days.map(\.first)), let typicalLast = median(days.map(\.last)) else { continue }
             let spread = median(days.map { abs($0.first - typicalFirst) }) ?? 0
             bySubstance[substance] = UsageDaySpan(

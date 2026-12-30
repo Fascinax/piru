@@ -260,13 +260,13 @@ private struct MyMedsToolCard: View {
     @State private var warmed = false
 
     init() {
-        let yesterdayStart = Self.yesterdayStart
+        let occurrenceCutoff = Self.occurrenceQueryCutoff
         _recentOccurrences = Query(
-            filter: #Predicate<RoutineOccurrence> { $0.dueDay >= yesterdayStart },
+            filter: #Predicate<RoutineOccurrence> { $0.dueDay >= occurrenceCutoff },
         )
     }
 
-    private static var yesterdayStart: Date {
+    private static var occurrenceQueryCutoff: Date {
         let calendar = Calendar.current
         let today = calendar.journalDay(for: .now)
         let yesterday = calendar.date(byAdding: .day, value: -1, to: today) ?? today

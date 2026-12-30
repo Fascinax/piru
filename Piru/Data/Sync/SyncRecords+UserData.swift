@@ -104,17 +104,24 @@ extension RoutineOccurrence: SyncGenerational {
     nonisolated static let syncIdentityAttributeNames: Set<String> = []
 
     private nonisolated static func naturalKey(
-        routineName: String, substance: String, routeRaw: String, dueDay: Date, slotMinutes: Int?,
+        routineName: String,
+        substance: String,
+        routeRaw: String,
+        dueDay: Date,
+        dueDayKey: String?,
+        slotMinutes: Int?,
     ) -> String {
-        let daySeconds = Int64(dueDay.timeIntervalSince1970.rounded())
-        return "\(routineName)\u{1F}\(substance.lowercased())\u{1F}\(routeRaw)\u{1F}\(daySeconds)\u{1F}\(slotMinutes.map(String.init) ?? "")"
+        let dayToken = dueDayKey.flatMap { $0.isEmpty ? nil : $0 }
+            ?? String(Int64(dueDay.timeIntervalSince1970.rounded()))
+        return "\(routineName)\u{1F}\(substance.lowercased())\u{1F}\(routeRaw)\u{1F}\(dayToken)\u{1F}\(slotMinutes.map(String.init) ?? "")"
     }
 
     nonisolated var syncID: UUID {
         SyncDeterministicID.uuid(
             type: Self.syncType,
             key: Self.naturalKey(
-                routineName: routineName, substance: substance, routeRaw: routeRaw, dueDay: dueDay, slotMinutes: slotMinutes,
+                routineName: routineName, substance: substance, routeRaw: routeRaw,
+                dueDay: dueDay, dueDayKey: dueDayKey, slotMinutes: slotMinutes,
             ),
             generation: syncGeneration,
         )
@@ -126,7 +133,42 @@ extension RoutineOccurrence: SyncGenerational {
         .string("substance", \.substance),
         .string("substanceUID", \.substanceUID),
         .string("routeRaw", \.routeRaw),
-        .date("dueDay", \.dueDay),
+        SyncField(
+            name: "dueDayKey",
+            read: { $0.dueDayKey.map(SyncValue.string) ?? .null },
+            write: { row, value in
+                switch value {
+                case .null:
+                    row.dueDayKey = nil
+                    return true
+                case let .string(key):
+                    guard let local = RoutineOccurrence.localMidnight(forDayKey: key) else { return false }
+                    row.dueDayKey = key
+                    row.dueDay = local
+                    return true
+                default:
+                    return false
+                }
+            },
+        ),
+        SyncField(
+            name: "dueDay",
+            read: { row in
+                if let key = row.dueDayKey, let utc = RoutineOccurrence.canonicalUTCDate(forDayKey: key) {
+                    return .date(utc)
+                }
+                return .date(row.dueDay)
+            },
+            write: { row, value in
+                guard case let .date(date) = value else { return false }
+                if let key = row.dueDayKey, let local = RoutineOccurrence.localMidnight(forDayKey: key) {
+                    row.dueDay = local
+                } else {
+                    row.dueDay = date
+                }
+                return true
+            },
+        ),
         .string("stateRaw", \.stateRaw),
         .uuid("satisfyingEntryID", \.satisfyingEntryID),
         .int("slotMinutes", \.slotMinutes, range: 0 ... 1439),
@@ -144,18 +186,21 @@ extension RoutineOccurrence: SyncGenerational {
               let routeRaw = values["routeRaw"]?.stringValue,
               let dueDay = values["dueDay"]?.dateValue
         else { return nil }
+        let dueDayKey = values["dueDayKey"]?.stringValue
         let slotMinutes = values["slotMinutes"]?.intValue
         let generation = values.syncGeneration
         guard SyncDeterministicID.uuid(
             type: Self.syncType,
             key: naturalKey(
-                routineName: routineName, substance: substance, routeRaw: routeRaw, dueDay: dueDay, slotMinutes: slotMinutes,
+                routineName: routineName, substance: substance, routeRaw: routeRaw,
+                dueDay: dueDay, dueDayKey: dueDayKey, slotMinutes: slotMinutes,
             ),
             generation: generation,
         ) == id else { return nil }
+        let localDueDay = dueDayKey.flatMap { RoutineOccurrence.localMidnight(forDayKey: $0) } ?? dueDay
         let row = RoutineOccurrence(
             routineName: routineName, substance: substance, route: RouteOfAdministration(rawValue: routeRaw) ?? .oral,
-            dueDay: dueDay, slotMinutes: slotMinutes,
+            dueDay: localDueDay, dueDayKey: dueDayKey, slotMinutes: slotMinutes,
         )
         row.routeRaw = routeRaw
         row.syncGeneration = generation

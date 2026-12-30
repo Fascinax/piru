@@ -225,17 +225,15 @@ nonisolated enum SummaryStats {
         calendar: Calendar, boundaryHour: Int,
     ) -> HolidayStats {
         let opens = journalStart.map { max(start, min($0, end)) } ?? start
-        let startDay = calendar.journalDay(for: opens, boundaryHour: boundaryHour)
-        let endDay = calendar.journalDay(for: end, boundaryHour: boundaryHour)
-        let totalDays = max(1, (calendar.dateComponents([.day], from: startDay, to: endDay).day ?? 0) + 1)
-
         var used = Set<Date>()
         for dose in doses where dose.timestamp >= start && dose.timestamp <= end {
-            let day = calendar.journalDay(for: dose.timestamp, loggedIn: dose.timeZoneIdentifier, boundaryHour: boundaryHour)
-            if day >= startDay, day <= endDay {
-                used.insert(day)
-            }
+            used.insert(calendar.journalDay(for: dose.timestamp, loggedIn: dose.timeZoneIdentifier, boundaryHour: boundaryHour))
         }
+        let baseStart = calendar.journalDay(for: opens, boundaryHour: boundaryHour)
+        let baseEnd = calendar.journalDay(for: end, boundaryHour: boundaryHour)
+        let startDay = min(baseStart, used.min() ?? baseStart)
+        let endDay = max(baseEnd, used.max() ?? baseEnd)
+        let totalDays = max(1, (calendar.dateComponents([.day], from: startDay, to: endDay).day ?? 0) + 1)
 
         var longestBreak = 0
         var run = 0

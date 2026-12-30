@@ -41,14 +41,14 @@ struct MyMedsCard: View {
     init(substanceColors: [SubstanceColor], fold: JournalHeaderFold? = nil) {
         self.substanceColors = substanceColors
         self.fold = fold
-        let yesterdayStart = Self.yesterdayStart
         let cutoff = Date.now.addingTimeInterval(-72 * 3_600)
+        let occurrenceCutoff = Self.occurrenceQueryCutoff
         _recentEntries = Query(
             filter: #Predicate<DoseEntry> { $0.timestamp >= cutoff },
             sort: \DoseEntry.timestamp,
         )
         _recentOccurrences = Query(
-            filter: #Predicate<RoutineOccurrence> { $0.dueDay >= yesterdayStart },
+            filter: #Predicate<RoutineOccurrence> { $0.dueDay >= occurrenceCutoff },
         )
     }
 
@@ -68,9 +68,13 @@ struct MyMedsCard: View {
 
     private static var yesterdayStart: Date {
         let calendar = Calendar.current
-        let yesterday = calendar.date(byAdding: .day, value: -1, to: today) ?? today
-        // Wide enough for a time zone jump up to 26 hours before the view rebuilds.
-        return yesterday.addingTimeInterval(-26 * 3_600)
+        return calendar.date(byAdding: .day, value: -1, to: today) ?? today
+    }
+
+    /// Query window widened by 26 hours so an in-flight time zone jump keeps
+    /// yesterday's and today's rows fetched before the view rebuilds.
+    private static var occurrenceQueryCutoff: Date {
+        yesterdayStart.addingTimeInterval(-26 * 3_600)
     }
 
     private var todayOccurrences: [RoutineOccurrence] {
@@ -82,7 +86,8 @@ struct MyMedsCard: View {
     /// `RoutineOccurrenceService.reconcile`, never inferred here).
     private var yesterdayMissed: [RoutineOccurrence] {
         let today = Self.today
-        return recentOccurrences.filter { $0.dueDay < today && $0.state == .missed }
+        let yesterday = Self.yesterdayStart
+        return recentOccurrences.filter { $0.dueDay >= yesterday && $0.dueDay < today && $0.state == .missed }
     }
 
     // MARK: Slot derivation

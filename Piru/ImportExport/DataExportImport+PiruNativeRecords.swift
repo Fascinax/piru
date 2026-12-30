@@ -92,6 +92,8 @@ nonisolated struct PiruRoutineOccurrenceData: Codable {
     var substanceUID: String?
     var route: String
     var dueDay: Int64
+    /// Logical calendar date (`"YYYY-MM-DD"`); optional on decode for older files.
+    var dueDayKey: String?
     var state: String
     var satisfyingEntryID: UUID?
     var slotMinutes: Int?
@@ -305,9 +307,9 @@ extension DataExportImport {
             routineOccurrences: occurrences.map {
                 PiruRoutineOccurrenceData(
                     routineName: $0.routineName, substance: $0.substance, substanceUID: $0.substanceUID,
-                    route: $0.routeRaw, dueDay: $0.dueDay.msSince1970, state: $0.stateRaw,
-                    satisfyingEntryID: $0.satisfyingEntryID, slotMinutes: $0.slotMinutes,
-                    syncGeneration: $0.syncGeneration,
+                    route: $0.routeRaw, dueDay: $0.dueDay.msSince1970, dueDayKey: $0.dueDayKey,
+                    state: $0.stateRaw, satisfyingEntryID: $0.satisfyingEntryID,
+                    slotMinutes: $0.slotMinutes, syncGeneration: $0.syncGeneration,
                 )
             },
             profile: profile.map(PiruProfileData.init),
@@ -439,24 +441,28 @@ extension DataExportImport {
     }
 
     private static func importRoutineOccurrences(_ list: [PiruRoutineOccurrenceData], context: ModelContext) throws {
-        func key(routine: String, substance: String, uid: String?, route: String, day: Date, slot: Int?) -> String {
+        func key(routine: String, substance: String, uid: String?, route: String, day: Date, dayKey: String?, slot: Int?) -> String {
             let identity = uid.flatMap { $0.isEmpty ? nil : $0 } ?? substance.lowercased()
-            return "\(routine)|\(identity)|\(route)|\(day.msSince1970)|\(slot.map(String.init) ?? "-")"
+            let dayToken = dayKey.flatMap { $0.isEmpty ? nil : $0 } ?? String(day.msSince1970)
+            return "\(routine)|\(identity)|\(route)|\(dayToken)|\(slot.map(String.init) ?? "-")"
         }
         var seen = try Set(context.fetch(FetchDescriptor<RoutineOccurrence>()).map {
-            key(routine: $0.routineName, substance: $0.substance, uid: $0.substanceUID, route: $0.routeRaw, day: $0.dueDay, slot: $0.slotMinutes)
+            key(
+                routine: $0.routineName, substance: $0.substance, uid: $0.substanceUID,
+                route: $0.routeRaw, day: $0.dueDay, dayKey: $0.dueDayKey, slot: $0.slotMinutes,
+            )
         })
         for data in list {
             let day = Date(ms: data.dueDay)
             let slot = data.slotMinutes.flatMap(importedSlot)
             let occurrenceKey = key(
                 routine: data.routineName, substance: data.substance, uid: data.substanceUID,
-                route: data.route, day: day, slot: slot,
+                route: data.route, day: day, dayKey: data.dueDayKey, slot: slot,
             )
             guard seen.insert(occurrenceKey).inserted else { continue }
             let occurrence = RoutineOccurrence(
                 routineName: data.routineName, substance: data.substance, substanceUID: data.substanceUID,
-                route: .oral, dueDay: day, slotMinutes: slot,
+                route: .oral, dueDay: day, dueDayKey: data.dueDayKey, slotMinutes: slot,
             )
             occurrence.routeRaw = data.route
             occurrence.stateRaw = data.state

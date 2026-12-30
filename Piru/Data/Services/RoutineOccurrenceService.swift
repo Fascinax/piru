@@ -43,24 +43,31 @@ enum RoutineOccurrenceService {
         return !plan(from: context, today: today, products: MedSchedule.productMeds()).isEmpty
     }
 
-    /// Re-anchors persisted ``RoutineOccurrence/dueDay`` values whose instant
-    /// was midnight in `fromZone` onto midnight of that same calendar date in
-    /// `toZone`, so traveling across time zones neither expires today's
-    /// occurrences as `missed` (flying West) nor leaves orphans behind and
-    /// duplicates pending rows (flying East).
+    /// Re-anchors persisted ``RoutineOccurrence/dueDay`` values onto midnight of
+    /// each occurrence's logical calendar date in `toZone`, so traveling across
+    /// time zones neither expires today's occurrences as `missed` (flying West)
+    /// nor leaves orphans behind and duplicates pending rows (flying East).
+    ///
+    /// Rows with a ``RoutineOccurrence/dueDayKey`` re-anchor directly from that
+    /// logical date, keeping mixed-zone and exact 24-hour date-line transitions
+    /// unambiguous. Legacy rows without a key fall back to checking midnight in
+    /// `fromZone` and stamp `dueDayKey` as they migrate.
     ///
     /// Collisions — for instance a row synced from another device already in
     /// `toZone` alongside a row re-anchored from `fromZone` onto the same
     /// `(med, slot, day)` — collapse into one survivor by state precedence
     /// (`.skipped` > `.logged` > `.pending` > `.missed`).
+    ///
+    /// Propagates fetch and save failures so callers never advance their stored
+    /// time-zone marker past an unpersisted migration.
     @discardableResult
     static func reanchorDueDays(
         from fromZone: TimeZone,
         to toZone: TimeZone,
         in context: ModelContext,
-    ) -> Int {
+    ) throws -> Int {
         guard fromZone.identifier != toZone.identifier else { return 0 }
-        let rows = (try? context.fetch(FetchDescriptor<RoutineOccurrence>())) ?? []
+        let rows = try context.fetch(FetchDescriptor<RoutineOccurrence>())
         guard !rows.isEmpty else { return 0 }
 
         var fromCalendar = Calendar(identifier: .gregorian)
@@ -68,10 +75,21 @@ enum RoutineOccurrenceService {
 
         var changed = 0
         for row in rows where row.dueDay != .distantPast {
-            guard fromCalendar.startOfDay(for: row.dueDay) == row.dueDay else { continue }
-            let target = reanchoredDueDay(row.dueDay, from: fromZone, to: toZone)
-            if target != row.dueDay {
-                row.dueDay = target
+            if let key = row.dueDayKey, !key.isEmpty {
+                guard let target = RoutineOccurrence.localMidnight(forDayKey: key, in: toZone) else { continue }
+                if target != row.dueDay {
+                    row.dueDay = target
+                    changed += 1
+                }
+            } else {
+                guard fromCalendar.startOfDay(for: row.dueDay) == row.dueDay else { continue }
+                let key = RoutineOccurrence.dayKey(for: row.dueDay, in: fromZone)
+                let target = RoutineOccurrence.localMidnight(forDayKey: key, in: toZone)
+                    ?? reanchoredDueDay(row.dueDay, from: fromZone, to: toZone)
+                row.dueDayKey = key
+                if target != row.dueDay {
+                    row.dueDay = target
+                }
                 changed += 1
             }
         }
@@ -108,6 +126,9 @@ enum RoutineOccurrenceService {
                     if (winner.substanceUID?.isEmpty ?? true), let uid = loser.substanceUID, !uid.isEmpty {
                         winner.substanceUID = uid
                     }
+                    if (winner.dueDayKey?.isEmpty ?? true), let key = loser.dueDayKey, !key.isEmpty {
+                        winner.dueDayKey = key
+                    }
                     survivors[matchIndex] = winner
                     context.delete(loser)
                     changed += 1
@@ -118,7 +139,7 @@ enum RoutineOccurrenceService {
         }
 
         if changed > 0 {
-            try? context.save()
+            try context.save()
         }
         return changed
     }

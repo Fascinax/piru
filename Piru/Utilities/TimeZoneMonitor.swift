@@ -67,9 +67,11 @@ final class TimeZoneMonitor {
             NSTimeZone.resetSystemTimeZone()
         #endif
         let current = TimeZone.current.identifier
+        let capturedProfileID = ProfileScope.currentID
+        let isLinked = ProfileScope.linkedProfile?.id == capturedProfileID
         let changed = reconcileIfNeeded(
             container: container,
-            profileID: ProfileScope.currentID,
+            profileID: capturedProfileID,
             currentZoneID: current,
             forceNotify: true,
         )
@@ -78,19 +80,20 @@ final class TimeZoneMonitor {
         guard let container, !container.isLaunchFallback else { return }
         Task(name: "Resync med reminders after time zone change") {
             await SubstanceStore.shared.ensureAllLoaded()
-            if DoseLogService.takesBookkeeping(ProfileScope.currentID),
-               ProfileScope.linkedProfile?.id != ProfileScope.currentID {
-                DoseNotificationManager.syncMedReminders(in: container.mainContext)
+            if DoseLogService.takesBookkeeping(capturedProfileID), !isLinked {
+                ProfileScope.$pinned.withValue(capturedProfileID) {
+                    DoseNotificationManager.syncMedReminders(in: container.mainContext)
+                }
             }
             await AppLaunch.syncOtherProfilesReminders()
         }
     }
 
     /// Checks whether the system time zone moved since `profileID`'s store was
-    /// last reconciled (launch, foreground, profile switch, or background
-    /// profile reminder sync). Re-anchors `RoutineOccurrence.dueDay` before
-    /// reminder reconciliation runs so today's occurrences are neither expired
-    /// as `missed` nor duplicated.
+    /// last reconciled (launch, foreground, profile switch, background refresh,
+    /// remote merge, or background profile reminder sync). Re-anchors
+    /// `RoutineOccurrence.dueDay` before reminder reconciliation runs so
+    /// today's occurrences are neither expired as `missed` nor duplicated.
     @discardableResult
     func reconcileStoreIfNeeded(
         container: ModelContainer?,
@@ -121,7 +124,10 @@ final class TimeZoneMonitor {
         profileID: UUID = ProfileScope.currentID,
         currentZoneID: String = TimeZone.current.identifier,
         forceNotify: Bool = false,
+        reanchor: (TimeZone, TimeZone, ModelContext) throws -> Int = RoutineOccurrenceService.reanchorDueDays(from:to:in:),
     ) -> Bool {
+        guard let toZone = TimeZone(identifier: currentZoneID) else { return false }
+
         let previousSystem = defaults.string(forKey: Self.systemZoneKey)
         var systemChanged = false
         if previousSystem == nil {
@@ -140,15 +146,19 @@ final class TimeZoneMonitor {
            ProfileScope.linkedProfile?.id != profileID {
             let storeKey = ProfileScope.key(Self.storeZoneKeyBase, for: profileID)
             let previousStore = defaults.string(forKey: storeKey) ?? previousSystem
-            if previousStore == nil {
-                defaults.set(currentZoneID, forKey: storeKey)
-            } else if previousStore != currentZoneID {
-                if let fromZone = TimeZone(identifier: previousStore),
-                   let toZone = TimeZone(identifier: currentZoneID) {
-                    RoutineOccurrenceService.reanchorDueDays(from: fromZone, to: toZone, in: container.mainContext)
+            if let previousStore {
+                if previousStore != currentZoneID,
+                   let fromZone = TimeZone(identifier: previousStore) {
+                    do {
+                        _ = try reanchor(fromZone, toZone, container.mainContext)
+                        defaults.set(currentZoneID, forKey: storeKey)
+                        storeChanged = true
+                    } catch {
+                        // Keep the previous marker so the next pass retries re-anchoring.
+                    }
                 }
+            } else {
                 defaults.set(currentZoneID, forKey: storeKey)
-                storeChanged = true
             }
         }
 
