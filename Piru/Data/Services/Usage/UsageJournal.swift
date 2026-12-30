@@ -115,28 +115,32 @@ nonisolated struct UsageJournalIndex: Sendable {
         self.firstDay = firstDay
         dayCount = max(1, (calendar.dateComponents([.day], from: firstDay, to: lastDay).day ?? 0) + 1)
 
-        // A journal holds far fewer days than doses: each day's ordinal,
-        // start and weekday are worked out once.
-        var days: [Date: (ordinal: Int, start: Date, weekday: Int)] = [:]
+        // A journal holds far fewer days than doses: each day's ordinal and
+        // weekday are worked out once.
+        var days: [Date: (ordinal: Int, weekday: Int)] = [:]
         var counted: [Entry] = []
         var uncounted: [Entry] = []
         for snapshot in all where snapshot.timestamp >= bounds.start && snapshot.timestamp <= bounds.end {
-            let day = calendar.journalDay(for: snapshot.timestamp, boundaryHour: boundaryHour)
-            let known: (ordinal: Int, start: Date, weekday: Int)
+            let day = calendar.journalDay(for: snapshot.timestamp, loggedIn: snapshot.timeZoneIdentifier, boundaryHour: boundaryHour)
+            let known: (ordinal: Int, weekday: Int)
             if let cached = days[day] {
                 known = cached
             } else {
                 known = (
                     calendar.dateComponents([.day], from: firstDay, to: day).day ?? 0,
-                    calendar.journalDayStart(of: day, boundaryHour: boundaryHour),
                     calendar.component(.weekday, from: day),
                 )
                 days[day] = known
             }
+            let minutesSinceBoundary = max(
+                0,
+                calendar.journalMinutes(for: snapshot.timestamp, loggedIn: snapshot.timeZoneIdentifier, boundaryHour: boundaryHour)
+                    - boundaryHour * 60,
+            )
             let entry = Entry(
                 snapshot: snapshot,
                 day: min(max(known.ordinal, 0), dayCount - 1),
-                clock: max(0, snapshot.timestamp.timeIntervalSince(known.start) / 3_600),
+                clock: Double(minutesSinceBoundary) / 60,
                 weekday: known.weekday,
             )
             if leftOutCategories.contains(snapshot.categoryIndex) {

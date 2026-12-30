@@ -76,6 +76,10 @@ private struct JournalRoot: View {
 
     /* SKIP @bridge */ public func onTimeZoneChanged(_ identifier: String) {
         AndroidPlatform.adoptDeviceTimeZone(identifier)
+        MainActor.assumeIsolated {
+            let container = PiruAndroidLaunch.finishedLaunching ? PiruAndroidLaunch.activeContainer : nil
+            TimeZoneMonitor.shared.handleSystemTimeZoneChange(container: container)
+        }
     }
 
     /* SKIP @bridge */ public func onLaunch() {

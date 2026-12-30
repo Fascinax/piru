@@ -158,7 +158,7 @@ final class FeltPatternsModel {
         let unrated = recent.first { session in
             session.orderedDoses.contains { dose in
                 SubstanceLibrary.lookup(dose.substance)?.name.lowercased() == key
-                    && !ratedDays.contains(calendar.journalDay(for: dose.timestamp, boundaryHour: boundaryHour))
+                    && !ratedDays.contains(dose.journalDay(in: calendar, boundaryHour: boundaryHour))
             }
         }
         return NextStep(
@@ -235,7 +235,7 @@ final class FeltPatternsModel {
                 let anchors = asked.isEmpty ? [latest] : Array(asked.values)
                 for dose in anchors {
                     guard let name = canonicalName(dose.substance) else { continue }
-                    let day = calendar.journalDay(for: dose.timestamp, boundaryHour: boundaryHour)
+                    let day = dose.journalDay(in: calendar, boundaryHour: boundaryHour)
                     let key = "\(day.timeIntervalSince1970)|\(name.lowercased())"
                     if var bucket = buckets[key] {
                         bucket.ratings.append(rating)
@@ -250,9 +250,10 @@ final class FeltPatternsModel {
         return buckets.values.compactMap { bucket in
             guard let substance = canonicalName(bucket.dose.substance) else { return nil }
             let mean = Double(bucket.ratings.reduce(0, +)) / Double(bucket.ratings.count)
-            let hour = Double(calendar.component(.hour, from: bucket.dose.timestamp))
-                + Double(calendar.component(.minute, from: bucket.dose.timestamp)) / 60
-            let weekday = calendar.component(.weekday, from: bucket.dose.timestamp)
+            let zoned = calendar.loggedIn(bucket.dose.timeZoneIdentifier)
+            let hour = Double(zoned.component(.hour, from: bucket.dose.timestamp))
+                + Double(zoned.component(.minute, from: bucket.dose.timestamp)) / 60
+            let weekday = zoned.component(.weekday, from: bucket.dose.timestamp)
             let hadCaffeine = caffeineTimes.contains {
                 let delta = bucket.dose.timestamp.timeIntervalSince($0)
                 return delta >= 0 && delta <= 3_600

@@ -105,7 +105,7 @@ struct JournalCalendarView: View {
             Spacer()
         }
         .padding(.top)
-        .task(id: DoseLogService.shared.shownRevision) {
+        .task(id: "\(DoseLogService.shared.shownRevision)|\(TimeZoneMonitor.shared.revision)") {
             await SubstanceStore.shared.ensureAllLoaded()
             rebuildDayCounts()
         }

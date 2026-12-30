@@ -98,7 +98,9 @@ final class InsightsModel {
         active = ActiveSubstanceCalculator.compute(from: entries, colorMap: substanceColors.colorMap)
         activeComputedAt = .now
         usage = entries.isEmpty ? nil : UsageAnalytics.windowCount(
-            JournalVisibility.visible(entries, hiding: leftOut).map(\.timestamp),
+            JournalVisibility.visible(entries, hiding: leftOut).map {
+                (timestamp: $0.timestamp, timeZoneIdentifier: $0.timeZoneIdentifier)
+            },
             range: Self.usageRange, now: .now, calendar: cal, boundaryHour: boundaryHour,
             journalStart: entries.map(\.timestamp).min(),
         )

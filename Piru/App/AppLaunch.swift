@@ -177,6 +177,7 @@ enum AppLaunch {
         case .sync:
             await startSync(container: container)
         case .medReminders:
+            TimeZoneMonitor.shared.reconcileStoreIfNeeded(container: container)
             await DoseNotificationManager.syncMedRemindersIfNeeded(container: container)
         }
     }
@@ -252,6 +253,10 @@ enum AppLaunch {
         // A share whose end passed while Piru was closed: the sweep from coming forward ran
         // before sync could read it, so sweep again now that it can.
         ShareLimitSweeper.refresh()
+
+        // Re-anchor persisted routine due days if the device crossed a time
+        // zone while closed, before reconciliation evaluates today's window.
+        TimeZoneMonitor.shared.reconcileStoreIfNeeded(container: container)
 
         // Roll the routine follow-up horizon forward (they're materialized as
         // one-shots over a few days) and drop today's re-asks for routines
@@ -435,6 +440,9 @@ enum AppLaunch {
         FriendCheckInScheduler.follow()
         // Shares set to end by themselves whose time passed while away end now.
         ShareLimitSweeper.refresh()
+        // Detect time zone changes that occurred while suspended before
+        // reconciling reminders or letting views reuse stale day keys.
+        TimeZoneMonitor.shared.reconcileStoreIfNeeded(container: container)
         // Same horizon-roll as launch: doses logged from other surfaces while
         // away may have satisfied a routine. The sync resolves med names, so it
         // waits for the substance cache — a fast relaunch can reach here before
@@ -463,6 +471,7 @@ enum AppLaunch {
             guard FileManager.default.fileExists(atPath: directory.storeURL(for: profile).path),
                   let container = directory.container(for: profile.id, writable: true) else { continue }
             await ProfileScope.$pinned.withValue(profile.id) {
+                TimeZoneMonitor.shared.reconcileStoreIfNeeded(container: container, profileID: profile.id)
                 await DoseNotificationManager.syncMedRemindersIfNeeded(container: container)
             }
         }

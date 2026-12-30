@@ -92,6 +92,7 @@ struct PiruApp: App {
         // keeps it alive.
         UNUserNotificationCenter.current().delegate = DoseNotificationDelegate.shared
         RemoteWake.install()
+        TimeZoneMonitor.shared.install { ProfileDirectory.shared.openedActiveContainer }
 
         #if os(iOS)
             BGTaskScheduler.shared.register(

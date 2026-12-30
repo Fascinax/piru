@@ -43,6 +43,127 @@ enum RoutineOccurrenceService {
         return !plan(from: context, today: today, products: MedSchedule.productMeds()).isEmpty
     }
 
+    /// Re-anchors persisted ``RoutineOccurrence/dueDay`` values whose instant
+    /// was midnight in `fromZone` onto midnight of that same calendar date in
+    /// `toZone`, so traveling across time zones neither expires today's
+    /// occurrences as `missed` (flying West) nor leaves orphans behind and
+    /// duplicates pending rows (flying East).
+    ///
+    /// Collisions — for instance a row synced from another device already in
+    /// `toZone` alongside a row re-anchored from `fromZone` onto the same
+    /// `(med, slot, day)` — collapse into one survivor by state precedence
+    /// (`.skipped` > `.logged` > `.pending` > `.missed`).
+    @discardableResult
+    static func reanchorDueDays(
+        from fromZone: TimeZone,
+        to toZone: TimeZone,
+        in context: ModelContext,
+    ) -> Int {
+        guard fromZone.identifier != toZone.identifier else { return 0 }
+        let rows = (try? context.fetch(FetchDescriptor<RoutineOccurrence>())) ?? []
+        guard !rows.isEmpty else { return 0 }
+
+        var fromCalendar = Calendar(identifier: .gregorian)
+        fromCalendar.timeZone = fromZone
+
+        var changed = 0
+        for row in rows where row.dueDay != .distantPast {
+            guard fromCalendar.startOfDay(for: row.dueDay) == row.dueDay else { continue }
+            let target = reanchoredDueDay(row.dueDay, from: fromZone, to: toZone)
+            if target != row.dueDay {
+                row.dueDay = target
+                changed += 1
+            }
+        }
+
+        // Collapse collisions onto the highest-precedence survivor.
+        struct BucketKey: Hashable {
+            let routineName: String
+            let routeRaw: String
+            let slotMinutes: Int?
+            let daySeconds: Int64
+        }
+        var groups: [BucketKey: [RoutineOccurrence]] = [:]
+        for row in rows {
+            let key = BucketKey(
+                routineName: row.routineName,
+                routeRaw: row.routeRaw,
+                slotMinutes: row.slotMinutes,
+                daySeconds: Int64(row.dueDay.timeIntervalSince1970.rounded()),
+            )
+            groups[key, default: []].append(row)
+        }
+
+        for bucket in groups.values where bucket.count > 1 {
+            var survivors: [RoutineOccurrence] = []
+            for candidate in bucket {
+                if let matchIndex = survivors.firstIndex(where: { existing in
+                    MedSchedule.identityMatches(
+                        keyA: existing.substanceUID, nameA: existing.substance,
+                        keyB: candidate.substanceUID, nameB: candidate.substance,
+                    )
+                }) {
+                    let existing = survivors[matchIndex]
+                    let (winner, loser) = preferredOccurrence(existing, candidate)
+                    if (winner.substanceUID?.isEmpty ?? true), let uid = loser.substanceUID, !uid.isEmpty {
+                        winner.substanceUID = uid
+                    }
+                    survivors[matchIndex] = winner
+                    context.delete(loser)
+                    changed += 1
+                } else {
+                    survivors.append(candidate)
+                }
+            }
+        }
+
+        if changed > 0 {
+            try? context.save()
+        }
+        return changed
+    }
+
+    /// Re-anchors one `dueDay` instant from `fromZone`'s calendar date onto
+    /// midnight of the same `(year, month, day)` in `toZone`.
+    nonisolated static func reanchoredDueDay(_ dueDay: Date, from fromZone: TimeZone, to toZone: TimeZone) -> Date {
+        guard fromZone.identifier != toZone.identifier else { return dueDay }
+        var fromCalendar = Calendar(identifier: .gregorian)
+        fromCalendar.timeZone = fromZone
+        var toCalendar = Calendar(identifier: .gregorian)
+        toCalendar.timeZone = toZone
+        let parts = fromCalendar.dateComponents([.year, .month, .day], from: dueDay)
+        return toCalendar.date(from: parts).map(toCalendar.startOfDay(for:)) ?? dueDay
+    }
+
+    private static func preferredOccurrence(
+        _ first: RoutineOccurrence,
+        _ second: RoutineOccurrence,
+    ) -> (winner: RoutineOccurrence, loser: RoutineOccurrence) {
+        let firstRank = statePrecedence(first.state)
+        let secondRank = statePrecedence(second.state)
+        if firstRank != secondRank {
+            return firstRank > secondRank ? (first, second) : (second, first)
+        }
+        if (first.satisfyingEntryID != nil) != (second.satisfyingEntryID != nil) {
+            return first.satisfyingEntryID != nil ? (first, second) : (second, first)
+        }
+        let firstHasUID = !(first.substanceUID?.isEmpty ?? true)
+        let secondHasUID = !(second.substanceUID?.isEmpty ?? true)
+        if firstHasUID != secondHasUID {
+            return firstHasUID ? (first, second) : (second, first)
+        }
+        return (first, second)
+    }
+
+    private static func statePrecedence(_ state: RoutineOccurrence.State) -> Int {
+        switch state {
+        case .skipped: 3
+        case .logged: 2
+        case .pending: 1
+        case .missed: 0
+        }
+    }
+
     // MARK: - Snapshots
 
     /// The reconcile's inputs as values, so the same decision runs on the

@@ -386,6 +386,7 @@ struct EntryListView: View {
         .onChange(of: groupKey) { resetWindowAndRegroup() }
         .onChange(of: model.filters.signature) { resetWindowAndRegroup() }
         .onChange(of: dayBoundaryHour) { regroup() }
+        .onChange(of: TimeZoneMonitor.shared.revision) { regroup() }
         .onChange(of: hiddenCategories) { resetWindowAndRegroup() }
         .onChange(of: hiddenTimelineRaw) { regroup() }
         // The Timeline grouping's layouts. Waits a beat so the filter/search
@@ -663,7 +664,7 @@ struct EntryListView: View {
     }
 
     private var timelineRebuildKey: String {
-        "\(grouping.rawValue)|\(DoseLogService.shared.shownRevision)|\(CustomSubstanceStore.shared.revision)|\(prefs.layoutSignature)|\(dayBoundaryHour)|\(dynamicTypeSize)|\(searchText)|\(model.filters.signature)|\(hidesSupplements)|\(hidesMeds)|\(hiddenTimelineRaw)|\(clockTick)|\(resolutionSignature)"
+        "\(grouping.rawValue)|\(DoseLogService.shared.shownRevision)|\(CustomSubstanceStore.shared.revision)|\(prefs.layoutSignature)|\(dayBoundaryHour)|\(TimeZoneMonitor.shared.revision)|\(dynamicTypeSize)|\(searchText)|\(model.filters.signature)|\(hidesSupplements)|\(hidesMeds)|\(hiddenTimelineRaw)|\(clockTick)|\(resolutionSignature)"
     }
 
     /// What every title, curve label and dose intensity was resolved under

@@ -114,6 +114,8 @@ nonisolated struct UsageEntrySnapshot: Sendable {
     /// them by how *often* they were logged.
     let commonDoses: Double?
     let timestamp: Date
+    /// ``DoseEntry/timeZoneIdentifier``: the zone the dose was logged in.
+    let timeZoneIdentifier: String?
     /// The amount in ``unitIndex``'s unit; `nil` for a dose of unknown size.
     let amount: Double?
     /// Index into ``UsageJournalLabels/units``.
@@ -138,6 +140,7 @@ nonisolated struct UsageEntrySnapshot: Sendable {
         doseLevelIndex: Int?,
         commonDoses: Double? = nil,
         timestamp: Date,
+        timeZoneIdentifier: String? = nil,
         amount: Double? = nil,
         unitIndex: Int? = nil,
         sessionIndex: Int? = nil,
@@ -152,6 +155,7 @@ nonisolated struct UsageEntrySnapshot: Sendable {
         self.doseLevelIndex = doseLevelIndex
         self.commonDoses = commonDoses
         self.timestamp = timestamp
+        self.timeZoneIdentifier = timeZoneIdentifier
         self.amount = amount
         self.unitIndex = unitIndex
         self.sessionIndex = sessionIndex
@@ -706,11 +710,15 @@ nonisolated enum UsageAnalytics {
 
     /// Session-day start → the entries logged that day. Session days (not
     /// calendar days) so a 02:00 dose counts toward the night it belongs to —
-    /// the same boundary the journal and every other screen uses.
+    /// the same boundary the journal and every other screen uses, on the clock
+    /// of the zone each dose was logged in.
     static func groupByDay(_ entries: [UsageEntrySnapshot], calendar: Calendar) -> [Date: [UsageEntrySnapshot]] {
         var index: [Date: [UsageEntrySnapshot]] = [:]
         for entry in entries {
-            index[calendar.sessionDayStart(for: entry.timestamp), default: []].append(entry)
+            let day = calendar.journalDayStart(
+                of: calendar.journalDay(for: entry.timestamp, loggedIn: entry.timeZoneIdentifier),
+            )
+            index[day, default: []].append(entry)
         }
         return index
     }
@@ -758,7 +766,8 @@ nonisolated enum UsageAnalytics {
         var commonOrAbove = 0
         var heavy = 0
         for entry in inRange {
-            weekdayCounts[calendar.component(.weekday, from: entry.timestamp), default: 0] += 1
+            let zoned = calendar.loggedIn(entry.timeZoneIdentifier)
+            weekdayCounts[zoned.component(.weekday, from: entry.timestamp), default: 0] += 1
             guard let level = entry.doseLevelIndex else { continue }
             resolved += 1
             if level >= commonLevelIndex { commonOrAbove += 1 }
@@ -817,15 +826,29 @@ nonisolated enum UsageAnalytics {
         calendar: Calendar, boundaryHour: Int = Calendar.sessionDayBoundaryHour,
         journalStart: Date? = nil,
     ) -> UsageWindowCount {
-        let bounds = bounds(for: range, firstTimestamp: timestamps.min(), now: now, journalStart: journalStart)
+        windowCount(
+            timestamps.map { (timestamp: $0, timeZoneIdentifier: nil as String?) },
+            range: range, now: now, calendar: calendar,
+            boundaryHour: boundaryHour, journalStart: journalStart,
+        )
+    }
+
+    /// Zoned variant of ``windowCount(_:range:now:calendar:boundaryHour:journalStart:)``
+    /// that buckets each dose onto its own logged time zone's journal day.
+    static func windowCount(
+        _ entries: [(timestamp: Date, timeZoneIdentifier: String?)], range: UsageTimeRange, now: Date,
+        calendar: Calendar, boundaryHour: Int = Calendar.sessionDayBoundaryHour,
+        journalStart: Date? = nil,
+    ) -> UsageWindowCount {
+        let bounds = bounds(for: range, firstTimestamp: entries.map(\.timestamp).min(), now: now, journalStart: journalStart)
         let firstDay = calendar.journalDay(for: bounds.start, boundaryHour: boundaryHour)
         let lastDay = calendar.journalDay(for: bounds.end, boundaryHour: boundaryHour)
         let dayCount = max(1, (calendar.dateComponents([.day], from: firstDay, to: lastDay).day ?? 0) + 1)
         var counts = Array(repeating: 0, count: dayCount)
         var total = 0
-        for timestamp in timestamps where timestamp >= bounds.start && timestamp <= bounds.end {
+        for entry in entries where entry.timestamp >= bounds.start && entry.timestamp <= bounds.end {
             total += 1
-            let day = calendar.journalDay(for: timestamp, boundaryHour: boundaryHour)
+            let day = calendar.journalDay(for: entry.timestamp, loggedIn: entry.timeZoneIdentifier, boundaryHour: boundaryHour)
             let offset = calendar.dateComponents([.day], from: firstDay, to: day).day ?? 0
             counts[min(dayCount - 1, max(0, offset))] += 1
         }
@@ -938,8 +961,11 @@ nonisolated enum UsageAnalytics {
         var perDayCategoryCommon: [Date: [Int: [Double]]] = [:]
 
         for entry in entries {
-            let hour = calendar.component(.hour, from: entry.timestamp)
-            let day = calendar.sessionDayStart(for: entry.timestamp)
+            let zoned = calendar.loggedIn(entry.timeZoneIdentifier)
+            let hour = zoned.component(.hour, from: entry.timestamp)
+            let day = calendar.journalDayStart(
+                of: calendar.journalDay(for: entry.timestamp, loggedIn: entry.timeZoneIdentifier),
+            )
             byCategory[entry.categoryIndex, default: Array(repeating: 0, count: 24)][hour] += 1
             perDayCategory[day, default: [:]][entry.categoryIndex, default: Array(repeating: 0, count: 24)][hour] += 1
             if let common = entry.commonDoses {

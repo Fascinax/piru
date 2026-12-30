@@ -134,6 +134,7 @@ enum SummaryStatsResolver {
             doses.append(SummaryDose(
                 substanceIndex: index, timestamp: timestamp,
                 exposure: exposure, kinetics: entry.modeledKinetics(substance: meta.substance)?.kinetics,
+                timeZoneIdentifier: entry.timeZoneIdentifier,
             ))
         }
 

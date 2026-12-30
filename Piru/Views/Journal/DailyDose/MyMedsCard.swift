@@ -68,7 +68,9 @@ struct MyMedsCard: View {
 
     private static var yesterdayStart: Date {
         let calendar = Calendar.current
-        return calendar.date(byAdding: .day, value: -1, to: today) ?? today
+        let yesterday = calendar.date(byAdding: .day, value: -1, to: today) ?? today
+        // Wide enough for a time zone jump up to 26 hours before the view rebuilds.
+        return yesterday.addingTimeInterval(-26 * 3_600)
     }
 
     private var todayOccurrences: [RoutineOccurrence] {
@@ -237,6 +239,7 @@ struct MyMedsCard: View {
     @State private var warmed = SubstanceStore.shared.isBatchCacheWarm
 
     var body: some View {
+        let _ = TimeZoneMonitor.shared.revision
         Group {
             if warmed {
                 card

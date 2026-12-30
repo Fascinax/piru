@@ -14,10 +14,18 @@ private struct JournalDayKeyed: ViewModifier {
     @Environment(\.scenePhase) private var scenePhase
     @State private var day = Calendar.current.journalDay(for: .now)
 
+    private var timeZoneRevision: Int {
+        TimeZoneMonitor.shared.revision
+    }
+
+    private var dayKey: String {
+        "\(day.timeIntervalSinceReferenceDate)|\(timeZoneRevision)"
+    }
+
     func body(content: Content) -> some View {
         content
-            .id(day)
-            .task(id: day) {
+            .id(dayKey)
+            .task(id: dayKey) {
                 while !Task.isCancelled {
                     let calendar = Calendar.current
                     let next = calendar.journalDayStart(of: calendar.journalDay(after: day))
@@ -27,6 +35,9 @@ private struct JournalDayKeyed: ViewModifier {
             }
             .onChange(of: scenePhase) {
                 if scenePhase == .active { _ = refresh() }
+            }
+            .onChange(of: timeZoneRevision) {
+                _ = refresh()
             }
     }
 

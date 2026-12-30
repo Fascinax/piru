@@ -330,6 +330,8 @@ private let excludedSettingKeys: [String: String] = [
     "interactionCheckerPinnedSubstances": "quick-access pinned substances in the interaction checker",
     "journalResetDate": "reset bookkeeping",
     "journalResetGeneration": "reset bookkeeping",
+    "lastKnownStoreTimeZoneIdentifier": "this device's last observed time zone per profile, used to re-anchor local occurrence days after travel",
+    "lastKnownSystemTimeZoneIdentifier": "this device's last observed time zone, used to invalidate cached day views after travel",
     "sync.enabled": "this device's sync switch",
     "sync.pendingReplacement": "this device's sync state: a journal replacement sync has yet to carry out",
     "sync.activity.heard": "this device's sync state: when it last heard from another device",

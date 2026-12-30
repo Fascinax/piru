@@ -269,7 +269,8 @@ private struct MyMedsToolCard: View {
     private static var yesterdayStart: Date {
         let calendar = Calendar.current
         let today = calendar.journalDay(for: .now)
-        return calendar.date(byAdding: .day, value: -1, to: today) ?? today
+        let yesterday = calendar.date(byAdding: .day, value: -1, to: today) ?? today
+        return yesterday.addingTimeInterval(-26 * 3_600)
     }
 
     /// The journal day's occurrences, the same day the My Meds card shows.
@@ -279,6 +280,7 @@ private struct MyMedsToolCard: View {
     }
 
     var body: some View {
+        let _ = TimeZoneMonitor.shared.revision
         GlanceCard(icon: "pills", title: Text("My Meds"), route: .myMeds) {
             if items.isEmpty {
                 Text("Set up your daily medications and supplements")

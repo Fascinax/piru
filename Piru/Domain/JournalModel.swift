@@ -788,6 +788,8 @@ final class JournalModel {
         // the cards keep their empty graphs until an unrelated change forces a
         // re-bucket.
         sigHasher.combine(derivedRevision)
+        sigHasher.combine(Calendar.current.timeZone.identifier)
+        sigHasher.combine(TimeZoneMonitor.shared.revision)
         let signature = sigHasher.finalize()
         guard signature != lastGroupsSignature else { return }
         lastGroupsSignature = signature

@@ -233,6 +233,7 @@ final class AdherenceModel {
         var hasher = Hasher()
         hasher.combine(DoseLogService.shared.shownRevision)
         hasher.combine(Calendar.sessionDayBoundaryHour)
+        hasher.combine(TimeZoneMonitor.shared.revision)
         for item in dailyItems {
             hasher.combine(item.substance)
             hasher.combine(item.substanceUID)

@@ -717,7 +717,7 @@ enum InventoryMath {
         guard let weekAgo = calendar.date(byAdding: .day, value: -7, to: now) else { return nil }
         let recent = consumption(for: item, in: ctx, since: weekAgo).filter { $0.timestamp >= weekAgo && $0.timestamp <= now }
         let boundaryHour = Calendar.sessionDayBoundaryHour
-        let daysWithADose = Set(recent.map { calendar.journalDay(for: $0.timestamp, boundaryHour: boundaryHour) }).count
+        let daysWithADose = Set(recent.map { $0.journalDay(in: calendar, boundaryHour: boundaryHour) }).count
         guard daysWithADose >= 5 else { return nil }
         let aliases = unitAliases(for: item.substance)
         let consumed = recent.reduce(0.0) { sum, dose in
