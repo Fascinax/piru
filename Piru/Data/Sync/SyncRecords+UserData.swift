@@ -107,13 +107,15 @@ extension RoutineOccurrence: SyncGenerational {
         routineName: String,
         substance: String,
         routeRaw: String,
-        dueDay: Date,
-        dueDayKey: String?,
+        wireDueDay: Date,
         slotMinutes: Int?,
     ) -> String {
-        let dayToken = dueDayKey.flatMap { $0.isEmpty ? nil : $0 }
-            ?? String(Int64(dueDay.timeIntervalSince1970.rounded()))
-        return "\(routineName)\u{1F}\(substance.lowercased())\u{1F}\(routeRaw)\u{1F}\(dayToken)\u{1F}\(slotMinutes.map(String.init) ?? "")"
+        let daySeconds = Int64(wireDueDay.timeIntervalSince1970.rounded())
+        return "\(routineName)\u{1F}\(substance.lowercased())\u{1F}\(routeRaw)\u{1F}\(daySeconds)\u{1F}\(slotMinutes.map(String.init) ?? "")"
+    }
+
+    private nonisolated static func wireDueDay(dueDay: Date, dueDayKey: String?) -> Date {
+        dueDayKey.flatMap(RoutineOccurrence.canonicalUTCDate(forDayKey:)) ?? dueDay
     }
 
     nonisolated var syncID: UUID {
@@ -121,7 +123,8 @@ extension RoutineOccurrence: SyncGenerational {
             type: Self.syncType,
             key: Self.naturalKey(
                 routineName: routineName, substance: substance, routeRaw: routeRaw,
-                dueDay: dueDay, dueDayKey: dueDayKey, slotMinutes: slotMinutes,
+                wireDueDay: Self.wireDueDay(dueDay: dueDay, dueDayKey: dueDayKey),
+                slotMinutes: slotMinutes,
             ),
             generation: syncGeneration,
         )
@@ -154,10 +157,7 @@ extension RoutineOccurrence: SyncGenerational {
         SyncField(
             name: "dueDay",
             read: { row in
-                if let key = row.dueDayKey, let utc = RoutineOccurrence.canonicalUTCDate(forDayKey: key) {
-                    return .date(utc)
-                }
-                return .date(row.dueDay)
+                .date(Self.wireDueDay(dueDay: row.dueDay, dueDayKey: row.dueDayKey))
             },
             write: { row, value in
                 guard case let .date(date) = value else { return false }
@@ -196,11 +196,12 @@ extension RoutineOccurrence: SyncGenerational {
         }
         let slotMinutes = values["slotMinutes"]?.intValue
         let generation = values.syncGeneration
+        let canonicalWireDay = wireDueDay(dueDay: dueDay, dueDayKey: dueDayKey)
         guard SyncDeterministicID.uuid(
             type: Self.syncType,
             key: naturalKey(
                 routineName: routineName, substance: substance, routeRaw: routeRaw,
-                dueDay: dueDay, dueDayKey: dueDayKey, slotMinutes: slotMinutes,
+                wireDueDay: canonicalWireDay, slotMinutes: slotMinutes,
             ),
             generation: generation,
         ) == id else { return nil }

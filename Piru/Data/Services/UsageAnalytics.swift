@@ -902,10 +902,15 @@ nonisolated enum UsageAnalytics {
             cursor = next
         }
 
-        let windowStartDay = min(
-            endDay,
-            calendar.sessionDayStart(for: max(bounds.start, (window ?? bounds).start)),
-        )
+        let activeWindow = window ?? bounds
+        let baseWindowStartDay = calendar.sessionDayStart(for: max(bounds.start, activeWindow.start))
+        let earliestInWindowDay = dayIndex
+            .filter { _, entries in
+                entries.contains { $0.timestamp >= activeWindow.start && $0.timestamp <= activeWindow.end }
+            }
+            .keys
+            .min()
+        let windowStartDay = min(endDay, min(baseWindowStartDay, earliestInWindowDay ?? baseWindowStartDay))
 
         var cells: [UsageHeatmapCell] = []
         cells.reserveCapacity(weekStarts.count * 7)

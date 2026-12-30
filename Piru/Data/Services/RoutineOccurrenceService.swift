@@ -25,15 +25,20 @@ enum RoutineOccurrenceService {
     /// `logged` rows whose dose disappeared revert to `pending`. Saves only
     /// when the plan has something to write: an unchanged day leaves the
     /// context untouched, so no `@Query` re-evaluates for nothing.
-    static func reconcile(in context: ModelContext, now: Date = .now) {
+    /// Returns `false` when a pending time-zone re-anchor failed so callers
+    /// (watch ingestion, manifest publication) defer instead of acting on
+    /// un-migrated occurrence rows.
+    @discardableResult
+    static func reconcile(in context: ModelContext, now: Date = .now) -> Bool {
         guard TimeZoneMonitor.shared.reconcileStoreIfNeeded(container: context.container, profileID: ProfileScope.currentID) != .failed else {
-            return
+            return false
         }
         let today = Calendar.current.journalDay(for: now)
         let plan = plan(from: context, today: today, products: CustomSubstanceStore.shared.productMeds)
-        guard !plan.isEmpty else { return }
+        guard !plan.isEmpty else { return true }
         apply(plan, in: context, today: today)
         try? context.save()
+        return true
     }
 
     /// Whether ``reconcile(in:now:)`` would write anything, decided on
@@ -68,6 +73,7 @@ enum RoutineOccurrenceService {
         from fromZone: TimeZone,
         to toZone: TimeZone,
         in context: ModelContext,
+        save: (ModelContext) throws -> Void = { try $0.save() },
     ) throws -> Int {
         guard fromZone.identifier != toZone.identifier else { return 0 }
         let rows = try context.fetch(FetchDescriptor<RoutineOccurrence>())
@@ -142,7 +148,14 @@ enum RoutineOccurrenceService {
         }
 
         if changed > 0 {
-            try context.save()
+            do {
+                try save(context)
+            } catch {
+                // Restore original in-memory state so a subsequent retry still
+                // detects the unpersisted migration instead of seeing `changed == 0`.
+                context.rollback()
+                throw error
+            }
         }
         return changed
     }

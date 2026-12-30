@@ -35,6 +35,9 @@ enum WatchDoseReceiver {
         /// either: a skip is sticky, so the dose would tick another of the med's
         /// slots, or none.
         case slotSkipped
+        /// Time-zone re-anchoring failed; caller should hold and retry instead
+        /// of risking a duplicate log against un-migrated occurrences.
+        case deferred
         case staleJournal
     }
 
@@ -113,6 +116,7 @@ enum WatchDoseReceiver {
         _ payload: WatchDosePayload, item: DailyDoseItem, slotMinutes: Int?, in context: ModelContext,
     ) -> Outcome {
         let zone = payload.timeZoneIdentifier
+        guard RoutineOccurrenceService.reconcile(in: context) else { return .deferred }
         switch occurrence(of: item, slotMinutes: slotMinutes, at: payload.timestamp, loggedIn: zone, in: context)?.state {
         case .logged: return .slotTaken
         case .skipped: return .slotSkipped

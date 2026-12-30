@@ -133,7 +133,9 @@ final class TimeZoneMonitor {
         profileID: UUID = ProfileScope.currentID,
         currentZoneID: String = TimeZone.current.identifier,
         forceNotify: Bool = false,
-        reanchor: (TimeZone, TimeZone, ModelContext) throws -> Int = RoutineOccurrenceService.reanchorDueDays(from:to:in:),
+        reanchor: (TimeZone, TimeZone, ModelContext) throws -> Int = { from, to, context in
+            try RoutineOccurrenceService.reanchorDueDays(from: from, to: to, in: context)
+        },
     ) -> ReconcileOutcome {
         guard let toZone = TimeZone(identifier: currentZoneID) else { return .failed }
 

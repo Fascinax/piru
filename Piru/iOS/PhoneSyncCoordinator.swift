@@ -111,9 +111,11 @@ final class PhoneSyncCoordinator: NSObject {
             },
         )
         // The bound journal's meds, like the messages the watch sends (see `receive`).
-        manifest.medDays = ProfileScope.$pinned.withValue(journal ?? ProfileDirectory.shared.owner.id) {
-            QuickLogManifestBuilder.medDays(in: context, now: manifest.generatedAt, displayName: \.displayName)
+        let medDays = ProfileScope.$pinned.withValue(journal ?? ProfileDirectory.shared.owner.id) {
+            QuickLogManifestBuilder.medDaysIfReconciled(in: context, now: manifest.generatedAt, displayName: \.displayName)
         }
+        guard let medDays else { return }
+        manifest.medDays = medDays
         manifest.handledMedChange = WatchMedChange.last()
         manifest.journalGeneration = JournalResetGeneration.current()
         for index in manifest.items.indices {
@@ -213,6 +215,10 @@ final class PhoneSyncCoordinator: NSObject {
             case let .dose(payload): WatchDoseReceiver.ingest(payload, in: context, journalGeneration: generation)
             case let .untake(untake): WatchDoseReceiver.untake(untake, in: context, journalGeneration: generation)
             }
+        }
+        if let doseOutcome = outcome as? WatchDoseReceiver.Outcome, doseOutcome == .deferred {
+            WatchJournalBinding.hold(message, for: journal)
+            return
         }
         // Count/outcome only — never the substance or amount (this is a device log).
         Logger.watchSync.notice("received watch \(message.kind, privacy: .public) → \(String(describing: outcome), privacy: .public)")

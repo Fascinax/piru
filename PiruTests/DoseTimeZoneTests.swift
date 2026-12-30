@@ -537,10 +537,18 @@ struct DoseTimeZoneTests {
         #expect(row.syncID == beforeID)
         #expect(row.syncValues == beforeValues)
 
-        // Materializing from the synced wire values reproduces the same identity on any device.
+        // Materializing from the synced wire values reproduces the same identity on any device,
+        // and matches the shipped `v1.19-b105` timestamp-based identity derived from wire `dueDay`.
         let recreated = try #require(RoutineOccurrence.makeForSync(id: beforeID, values: beforeValues))
         #expect(recreated.syncID == beforeID)
         #expect(recreated.dueDayKey == "2026-10-12")
+        let wireDueDay = try #require(beforeValues["dueDay"]?.dateValue)
+        let shippedID = SyncDeterministicID.uuid(
+            type: RoutineOccurrence.syncType,
+            key: "Morning\u{1F}testine\u{1F}oral\u{1F}\(Int64(wireDueDay.timeIntervalSince1970.rounded()))\u{1F}480",
+            generation: 0,
+        )
+        #expect(beforeID == shippedID)
 
         // Legacy peer records without `dueDayKey` keep their nil key and timestamp-based `syncID`.
         let legacy = RoutineOccurrence(
@@ -586,11 +594,17 @@ struct DoseTimeZoneTests {
         #expect(monitor.reconcileIfNeeded(container: secondContainer, profileID: secondProfileID, currentZoneID: Self.paris) == .unchanged)
         #expect(monitor.revision == 0)
 
-        // A transient failure during re-anchoring returns `.failed` and keeps the store marker.
+        // A post-mutation save failure rolls back in-memory mutations, returns `.failed`,
+        // and preserves the store marker so the next retry still re-anchors and saves.
         struct TransientError: Error {}
         let failed = monitor.reconcileIfNeeded(
             container: ownerContainer, profileID: ownerID, currentZoneID: Self.tokyo,
-            reanchor: { _, _, _ in throw TransientError() },
+            reanchor: { from, to, context in
+                try RoutineOccurrenceService.reanchorDueDays(
+                    from: from, to: to, in: context,
+                    save: { _ in throw TransientError() },
+                )
+            },
         )
         #expect(failed == .failed)
         #expect(ownerRow.dueDay == dayKey(12, in: Self.paris))
@@ -711,5 +725,24 @@ struct DoseTimeZoneTests {
         #expect(stack.counts[0] == 2)
         // `today` remains anchored to the viewer's `bounds.end` day (Oct 13 = ordinal 1).
         #expect(index.today == 1)
+
+        // Heatmap includes and marks an earlier-zone dose inside the active window as `inWindow`.
+        let parisLate = UsageEntrySnapshot(
+            substanceIndex: 0, categoryIndex: 0, routeIndex: 0, doseLevelIndex: nil,
+            timestamp: instant(day: 12, hour: 22, in: Self.paris),
+            timeZoneIdentifier: Self.paris,
+        )
+        let activeWindow = UsageAnalytics.Bounds(
+            start: instant(day: 13, hour: 4, in: Self.tokyo),
+            end: instant(day: 13, hour: 23, in: Self.tokyo),
+            lengthDays: 1,
+            hasPreviousPeriod: false,
+        )
+        let heatmap = UsageAnalytics.heatmap(
+            dayIndex: UsageAnalytics.groupByDay([parisLate], calendar: tokyo),
+            bounds: activeWindow, window: activeWindow, calendar: tokyo,
+        )
+        let parisDayStart = tokyo.journalDayStart(of: dayKey(12, in: Self.tokyo))
+        #expect(heatmap.cellByDate[parisDayStart]?.inWindow == true)
     }
 }

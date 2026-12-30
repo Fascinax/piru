@@ -227,7 +227,19 @@ extension QuickLogManifestBuilder {
         boundaryHour: Int = Calendar.sessionDayBoundaryHour,
         displayName: (DailyMedSnapshot) -> String = { $0.productName ?? $0.substance },
     ) -> [ManifestMedDay] {
-        RoutineOccurrenceService.reconcile(in: context, now: now)
+        medDaysIfReconciled(in: context, now: now, boundaryHour: boundaryHour, displayName: displayName) ?? []
+    }
+
+    /// Same as ``medDays(in:now:boundaryHour:displayName:)``, returning `nil`
+    /// when time-zone occurrence re-anchoring failed so the coordinator skips
+    /// publishing a stale checklist to the watch.
+    static func medDaysIfReconciled(
+        in context: ModelContext,
+        now: Date,
+        boundaryHour: Int = Calendar.sessionDayBoundaryHour,
+        displayName: (DailyMedSnapshot) -> String = { $0.productName ?? $0.substance },
+    ) -> [ManifestMedDay]? {
+        guard RoutineOccurrenceService.reconcile(in: context, now: now) else { return nil }
         let items = (try? context.fetch(FetchDescriptor<DailyDoseItem>(sortBy: [SortDescriptor(\.sortOrder)]))) ?? []
         let today = Calendar.current.journalDay(for: now, boundaryHour: boundaryHour)
         let occurrences = (try? context.fetch(FetchDescriptor<RoutineOccurrence>(
