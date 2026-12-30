@@ -562,6 +562,30 @@ struct DoseTimeZoneTests {
         let legacyRecreated = try #require(RoutineOccurrence.makeForSync(id: legacyID, values: legacy.syncValues))
         #expect(legacyRecreated.dueDayKey == nil)
         #expect(legacyRecreated.syncID == legacyID)
+
+        // Two devices in Paris and Tokyo independently creating Oct 12 collapse after sync merge.
+        let mergeContainer = try makeContainer()
+        let mergeContext = mergeContainer.mainContext
+        let fromParis = RoutineOccurrence(
+            substance: "Testine", route: .oral,
+            dueDay: dayKey(12, in: Self.tokyo), dueDayKey: "2026-10-12",
+            syncDueDay: dayKey(12, in: Self.paris), slotMinutes: 8 * 60,
+        )
+        fromParis.state = .skipped
+        let fromTokyo = RoutineOccurrence(
+            substance: "Testine", route: .oral,
+            dueDay: dayKey(12, in: Self.tokyo), dueDayKey: "2026-10-12",
+            syncDueDay: dayKey(12, in: Self.tokyo), slotMinutes: 8 * 60,
+        )
+        fromTokyo.state = .pending
+        mergeContext.insert(fromParis)
+        mergeContext.insert(fromTokyo)
+        try mergeContext.save()
+
+        #expect(RoutineOccurrenceService.collapseDuplicates(in: mergeContext) == 1)
+        let merged = try mergeContext.fetch(FetchDescriptor<RoutineOccurrence>())
+        #expect(merged.count == 1)
+        #expect(merged.first?.state == .skipped)
     }
 
     @Test

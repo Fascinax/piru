@@ -120,7 +120,37 @@ enum RoutineOccurrenceService {
             }
         }
 
-        // Collapse collisions onto the highest-precedence survivor.
+        changed += collapseDuplicates(rows, in: targetContext)
+
+        if changed > 0 {
+            do {
+                try save(targetContext)
+            } catch {
+                // Restore original in-memory state so a subsequent retry still
+                // detects the unpersisted migration instead of seeing `changed == 0`.
+                targetContext.rollback()
+                throw error
+            }
+        }
+        return changed
+    }
+
+    /// Collapses duplicate occurrences sharing the same `(routine, med, route,
+    /// slot, dueDay)` — for example when two devices in different time zones
+    /// independently materialized the same logical day before syncing — keeping
+    /// the highest-precedence survivor (`.skipped` > `.logged` > `.pending` > `.missed`).
+    @discardableResult
+    static func collapseDuplicates(in context: ModelContext) -> Int {
+        let rows = (try? context.fetch(FetchDescriptor<RoutineOccurrence>())) ?? []
+        guard rows.count > 1 else { return 0 }
+        let removed = collapseDuplicates(rows, in: context)
+        if removed > 0 {
+            try? context.save()
+        }
+        return removed
+    }
+
+    private static func collapseDuplicates(_ rows: [RoutineOccurrence], in context: ModelContext) -> Int {
         struct BucketKey: Hashable {
             let routineName: String
             let routeRaw: String
@@ -138,6 +168,7 @@ enum RoutineOccurrenceService {
             groups[key, default: []].append(row)
         }
 
+        var removed = 0
         for bucket in groups.values where bucket.count > 1 {
             var survivors: [RoutineOccurrence] = []
             for candidate in bucket {
@@ -156,25 +187,14 @@ enum RoutineOccurrenceService {
                         winner.dueDayKey = key
                     }
                     survivors[matchIndex] = winner
-                    targetContext.delete(loser)
-                    changed += 1
+                    context.delete(loser)
+                    removed += 1
                 } else {
                     survivors.append(candidate)
                 }
             }
         }
-
-        if changed > 0 {
-            do {
-                try save(targetContext)
-            } catch {
-                // Restore original in-memory state so a subsequent retry still
-                // detects the unpersisted migration instead of seeing `changed == 0`.
-                targetContext.rollback()
-                throw error
-            }
-        }
-        return changed
+        return removed
     }
 
     /// Re-anchors one `dueDay` instant from `fromZone`'s calendar date onto
@@ -651,6 +671,21 @@ enum RoutineOccurrenceService {
                 occurrence.substanceUID = substanceUID
             }
         }
+        // Guard against an exact 24-hour date-line crossing (e.g. Pago Pago Oct 12
+        // midnight == Apia Oct 13 midnight UTC) where a re-anchored earlier day still
+        // holds the same `syncDueDay` instant: bump `syncGeneration` so both logical
+        // days keep distinct Sync IDs.
+        let anchorTarget: Date? = today
+        let collidingIDs: Set<UUID> = if !plan.inserts.isEmpty {
+            Set(
+                ((try? context.fetch(FetchDescriptor<RoutineOccurrence>(
+                    predicate: #Predicate { $0.syncDueDay == anchorTarget },
+                ))) ?? []).map(\.syncID),
+            )
+        } else {
+            []
+        }
+        var usedSyncIDs = collidingIDs
         for new in plan.inserts {
             let occurrence = RoutineOccurrence(
                 substance: new.substance,
@@ -659,6 +694,10 @@ enum RoutineOccurrenceService {
                 dueDay: today,
                 slotMinutes: new.slotMinutes,
             )
+            while usedSyncIDs.contains(occurrence.syncID) {
+                occurrence.syncGeneration += 1
+            }
+            usedSyncIDs.insert(occurrence.syncID)
             occurrence.state = new.state
             occurrence.satisfyingEntryID = new.satisfyingEntryID
             context.insert(occurrence)

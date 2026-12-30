@@ -92,6 +92,9 @@ final class TimeZoneMonitor {
                     DoseNotificationManager.syncMedReminders(in: container.mainContext)
                 }
             }
+            #if os(iOS)
+                PhoneSyncCoordinator.shared.logHeld()
+            #endif
             await AppLaunch.syncOtherProfilesReminders()
         }
     }
@@ -120,6 +123,9 @@ final class TimeZoneMonitor {
         )
         if outcome == .updated {
             invalidateExternalCaches()
+            #if os(iOS)
+                PhoneSyncCoordinator.shared.logHeld()
+            #endif
         }
         return outcome
     }

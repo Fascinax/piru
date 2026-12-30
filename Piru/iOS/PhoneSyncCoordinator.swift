@@ -175,9 +175,11 @@ final class PhoneSyncCoordinator: NSObject {
         case let .apply(stamped):
             // Preserve strict FIFO ordering: if earlier messages are already held
             // (e.g. a deferred take waiting on time-zone recovery), queue behind them
-            // so a subsequent untake never overtakes the take it cancels.
+            // and attempt draining the queue so a subsequent message never overtakes
+            // earlier ones or gets stranded once recovery succeeds.
             if !WatchJournalBinding.heldFiles(for: journal).isEmpty {
                 WatchJournalBinding.hold(stamped, for: journal)
+                logHeld()
                 return
             }
             if !apply(stamped) {

@@ -1036,6 +1036,9 @@ final class SyncCoordinator {
         if types.contains(DailyDoseItem.syncType) || types.contains(DoseRoutine.syncType)
             || types.contains(RoutineOccurrence.syncType) || types.contains(NotificationPreferences.syncType)
             || types.contains(DoseEntry.syncType) {
+            if types.contains(RoutineOccurrence.syncType) {
+                RoutineOccurrenceService.collapseDuplicates(in: container.mainContext)
+            }
             Task(name: "Sync med reminders after remote merge") {
                 await DoseNotificationManager.syncMedRemindersIfNeeded(container: container)
             }
