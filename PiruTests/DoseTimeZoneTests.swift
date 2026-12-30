@@ -586,6 +586,31 @@ struct DoseTimeZoneTests {
         let merged = try mergeContext.fetch(FetchDescriptor<RoutineOccurrence>())
         #expect(merged.count == 1)
         #expect(merged.first?.state == .skipped)
+
+        // Equal-precedence tie-breaker is deterministic across reversed insertion orders.
+        func tieWinnerSyncID(parisFirst: Bool) throws -> UUID {
+            let c = try makeContainer()
+            let ctx = c.mainContext
+            let a = RoutineOccurrence(
+                substance: "Testine", route: .oral,
+                dueDay: dayKey(12, in: Self.tokyo), dueDayKey: "2026-10-12",
+                syncDueDay: dayKey(12, in: Self.paris), slotMinutes: 8 * 60,
+            )
+            a.state = .skipped
+            let b = RoutineOccurrence(
+                substance: "Testine", route: .oral,
+                dueDay: dayKey(12, in: Self.tokyo), dueDayKey: "2026-10-12",
+                syncDueDay: dayKey(12, in: Self.tokyo), slotMinutes: 8 * 60,
+            )
+            b.state = .skipped
+            for row in parisFirst ? [a, b] : [b, a] {
+                ctx.insert(row)
+            }
+            try ctx.save()
+            #expect(RoutineOccurrenceService.collapseDuplicates(in: ctx) == 1)
+            return try #require(ctx.fetch(FetchDescriptor<RoutineOccurrence>()).first?.syncID)
+        }
+        #expect(try tieWinnerSyncID(parisFirst: true) == tieWinnerSyncID(parisFirst: false))
     }
 
     @Test

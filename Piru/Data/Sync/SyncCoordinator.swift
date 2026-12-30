@@ -994,6 +994,9 @@ final class SyncCoordinator {
                 if changes.types.contains(InventoryItem.syncType) || changes.types.contains(DoseEntry.syncType) {
                     InventoryService.recomputeAll(in: context)
                 }
+                if changes.types.contains(RoutineOccurrence.syncType) {
+                    RoutineOccurrenceService.collapseDuplicates(in: context)
+                }
                 Self.refreshOwnersStores(for: changes.types, container: container)
                 // The rest moves what is on screen and what the device does for the owner: the
                 // stores the screens read, the live session, the reminders. While a linked
@@ -1036,9 +1039,6 @@ final class SyncCoordinator {
         if types.contains(DailyDoseItem.syncType) || types.contains(DoseRoutine.syncType)
             || types.contains(RoutineOccurrence.syncType) || types.contains(NotificationPreferences.syncType)
             || types.contains(DoseEntry.syncType) {
-            if types.contains(RoutineOccurrence.syncType) {
-                RoutineOccurrenceService.collapseDuplicates(in: container.mainContext)
-            }
             Task(name: "Sync med reminders after remote merge") {
                 await DoseNotificationManager.syncMedRemindersIfNeeded(container: container)
             }

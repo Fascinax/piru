@@ -226,7 +226,9 @@ enum RoutineOccurrenceService {
         if firstHasUID != secondHasUID {
             return firstHasUID ? (first, second) : (second, first)
         }
-        return (first, second)
+        // Deterministic cross-device tie-breaker so peers merging the same pair
+        // always keep the identical survivor instead of deleting each other's row.
+        return first.syncID.uuidString < second.syncID.uuidString ? (first, second) : (second, first)
     }
 
     private static func statePrecedence(_ state: RoutineOccurrence.State) -> Int {
